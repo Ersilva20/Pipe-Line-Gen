@@ -103,7 +103,7 @@ class XML:
             > type_src: depending on search method can expect or a single value if by == (Name/Attribute) or path if by == Path.
         """
 
-        if type(type_src) == str: element = type_src
+        if type(type_src) == str:  element = type_src
         if type(type_src) == list: path = type_src
         object = self.elements if object == None else object
 
