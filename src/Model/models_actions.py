@@ -7,7 +7,8 @@ from src.ETL import queue, state
 # Get all models
 def get_all_models() -> dict:
     load_models()
-    return models
+    from . import models
+    return [mdl[0].elements for mdl in models.values()]
 
 # Get models json
 get_model_infos = lambda model_name: models.get(model_name)

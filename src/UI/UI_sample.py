@@ -1,54 +1,90 @@
+"""
+Pipeline API Studio - Windows 7 Aero shell (PySide6)
+====================================================
+The title bar is integrated into ONE continuous glass frame that wraps all
+four sides (top caption + left/right/bottom borders are the same glass
+material and width). Palette shifted to a light, clear blue fading to
+near-white.
+
+Run:      python win7_pipeline_studio_aero.py
+Requires: pip install PySide6
+"""
+
 import sys
 from dataclasses import dataclass
 
-from PySide6.QtCore import (
-    Qt, Signal, Property, QEasingCurve, QPropertyAnimation, QRectF
-)
+from PySide6.QtCore import Qt, Signal, Property, QEasingCurve, QPropertyAnimation, QRectF, QPointF
 from PySide6.QtGui import (
-    QColor, QPainter, QPainterPath, QPen, QFont, QFontDatabase, QLinearGradient
+    QColor, QPainter, QPainterPath, QPen, QFont, QFontDatabase,
+    QLinearGradient, QRadialGradient
 )
 from PySide6.QtWidgets import (
-    QApplication, QWidget, QFrame, QLabel, QPushButton,
-    QVBoxLayout, QHBoxLayout, QGridLayout, QStackedWidget,
-    QLineEdit, QGraphicsOpacityEffect
+    QApplication, QWidget, QFrame, QLabel, QVBoxLayout, QHBoxLayout,
+    QStackedWidget, QLineEdit, QGraphicsOpacityEffect
 )
 
 
 # =========================================================
-# WIN7 / AERO PALETTE
+# WINDOWS 7 AERO PALETTE - LIGHT / CLEAR BLUE
 # =========================================================
-WINDOW_BORDER = QColor("#7b9ebd")
-WINDOW_BG_TOP = QColor("#eef5fc")
-WINDOW_BG_BOT = QColor("#dce8f5")
+# Continuous glass frame (top caption + all borders share these).
+FRAME_TOP = QColor("#d3e4f4")
+FRAME_MID = QColor("#b2cee8")
+FRAME_LOW = QColor("#e0eef9")
+FRAME_REFLECT = QColor("#a0c1e1")
+FRAME_OUTER_LINE = QColor(120, 152, 186, 235)
+FRAME_INNER_DARK = QColor(96, 128, 164, 210)
+FRAME_INNER_HI = QColor(255, 255, 255, 200)
 
-TITLE_TOP = QColor("#d8ecfb")
-TITLE_BOT = QColor("#7eb6e6")
-TITLE_EDGE = QColor("#5e88b0")
+# Caption keys (inset separated glass buttons).
+KEY_TOP = QColor(250, 253, 255, 240)
+KEY_BOT = QColor(212, 230, 246, 240)
+KEY_HV_TOP = QColor(232, 245, 255, 250)
+KEY_HV_BOT = QColor(182, 216, 246, 250)
+KEY_BORDER = QColor(120, 156, 192, 200)
+KEY_GLYPH = QColor("#2a4a6e")
 
-SIDEBAR_TOP = QColor("#edf6fd")
-SIDEBAR_BOT = QColor("#cfe3f6")
+CLOSE_TOP = QColor(220, 96, 82)
+CLOSE_BOT = QColor(176, 40, 32)
+CLOSE_HV_TOP = QColor(238, 120, 104)
+CLOSE_HV_BOT = QColor(196, 48, 38)
+CLOSE_BORDER = QColor(150, 44, 36)
 
-CARD_TOP = QColor("#ffffff")
-CARD_BOT = QColor("#e8f1fa")
-CARD_BORDER = QColor("#b5c9dc")
+TITLE_TEXT = QColor("#2b557f")
 
-BTN_TOP = QColor("#ffffff")
-BTN_BOT = QColor("#dbeaf8")
-BTN_HOVER_TOP = QColor("#fffde8")
-BTN_HOVER_BOT = QColor("#f5d98a")
-BTN_BORDER = QColor("#8ca9c3")
+# Light clear-blue button gloss stops.
+BTN_EDGE_DARK = QColor("#2f6196")
+BTN_TOP_A = QColor("#eaf5ff")
+BTN_TOP_B = QColor("#bfe0fb")
+BTN_BOT_A = QColor("#8ec4ef")
+BTN_BOT_B = QColor("#5ba0db")
+BTN_HV_TOP_A = QColor("#f6fbff")
+BTN_HV_TOP_B = QColor("#d6edff")
+BTN_HV_BOT_A = QColor("#a9d6f5")
+BTN_HV_BOT_B = QColor("#74b3e6")
 
-NAV_SEL_TOP = QColor("#dff0ff")
-NAV_SEL_BOT = QColor("#7eb6e6")
-NAV_HOV_TOP = QColor("#fdfefe")
-NAV_HOV_BOT = QColor("#dbeaf8")
-NAV_BORDER = QColor("#88a9c7")
+# Glass info panels (header / sidebar).
+GLASS_TOP = QColor(255, 255, 255, 150)
+GLASS_MID = QColor(190, 220, 245, 95)
+GLASS_BOT = QColor(150, 190, 226, 120)
+GLASS_BORDER = QColor(210, 232, 250, 180)
 
-TEXT_DARK = QColor("#18344f")
-TEXT_MAIN = QColor("#264763")
-TEXT_MUTED = QColor("#5f7a93")
-TEXT_SOFT = QColor("#7c8fa1")
-WHITE_FADE = QColor(255, 255, 255, 140)
+# Off-white content panel.
+WHITE_TOP = QColor(248, 250, 252, 255)
+WHITE_BOT = QColor(240, 244, 248, 255)
+WHITE_BORDER = QColor(150, 178, 206, 200)
+
+# Inputs
+INPUT_BORDER = QColor("#8aa2b8")
+INPUT_BORDER_TOP = QColor("#a6b8ca")
+INPUT_FOCUS = QColor("#56a5ec")
+INPUT_TEXT = QColor("#1a1a1a")
+
+# Text
+TEXT_TITLE = QColor("#1d4e7e")
+TEXT_BODY = QColor("#2c5680")
+TEXT_SOFT = QColor("#3f6a96")
+TEXT_DIM = QColor("#6f93b6")
 
 
 @dataclass(frozen=True)
@@ -57,52 +93,15 @@ class PageSpec:
     title: str
     subtitle: str
     search_hint: str
-    actions: tuple[str, str, str]
 
 
 PAGES = [
-    PageSpec(
-        "ui_dash",
-        "UI Dash Control",
-        "Control the shell behavior, current workspace state, active visual modules, and operator actions.",
-        "Search windows, sessions, views...",
-        ("Refresh UI", "Open Logs", "Lock")
-    ),
-    PageSpec(
-        "pipeline",
-        "Pipeline Stack Control",
-        "Organize, validate, and execute local pipeline stacks based on your XML treatment definitions.",
-        "Search pipelines, nodes, stages...",
-        ("Run Stack", "Validate XML", "Stop")
-    ),
-    PageSpec(
-        "model",
-        "Model Creator Workstation",
-        "Build model patterns, page definitions, delimiters, column rules, functions, and engine output settings.",
-        "Search columns, pages, rules...",
-        ("New Model", "Import XML", "Save")
-    ),
-    PageSpec(
-        "api_ctrl",
-        "API Controller",
-        "Start, stop, route, and inspect your local automation API endpoints and execution layer.",
-        "Search endpoints, routes, payloads...",
-        ("Start API", "Test Route", "Stop API")
-    ),
-    PageSpec(
-        "api_dash",
-        "API Dash Control",
-        "Monitor route traffic, latency, failures, and recent task activity from the automation engine.",
-        "Search requests, errors, activity...",
-        ("Live View", "Export", "Clear")
-    ),
-    PageSpec(
-        "config",
-        "Config",
-        "Adjust workspace paths, parser behavior, execution defaults, and API environment settings.",
-        "Search config keys, folders, flags...",
-        ("Save Config", "Reset", "Reload")
-    ),
+    PageSpec("ui_dash", "UI Dash Control", "Control shell behavior, active visual modules, and operator actions.", "Search windows, sessions, views..."),
+    PageSpec("pipeline", "Pipeline Stack Control", "Organize, validate, and execute XML-driven automation stacks.", "Search pipelines, nodes, stages..."),
+    PageSpec("model", "Model Creator Workstation", "Build model patterns, delimiters, column rules, functions, and engine settings.", "Search columns, pages, rules..."),
+    PageSpec("api_ctrl", "API Controller", "Start, stop, route, and inspect local automation API endpoints.", "Search endpoints, routes, payloads..."),
+    PageSpec("api_dash", "API Dash Control", "Monitor traffic, latency, failures, and recent task activity.", "Search requests, errors, activity..."),
+    PageSpec("config", "Config", "Adjust paths, parser behavior, execution defaults, and API environment settings.", "Search config keys, folders, flags..."),
 ]
 
 
@@ -111,8 +110,9 @@ PAGES = [
 # =========================================================
 def ui_font(size, weight=QFont.Normal):
     f = QFont()
-    for fam in ("Segoe UI", "Tahoma", "Arial", "Helvetica Neue"):
-        if fam in QFontDatabase.families():
+    fams = QFontDatabase.families()
+    for fam in ("Segoe UI", "Tahoma", "Arial", "DejaVu Sans"):
+        if fam in fams:
             f.setFamily(fam)
             break
     f.setPointSize(size)
@@ -124,7 +124,8 @@ def lerp(a, b, t):
     return a + (b - a) * t
 
 
-def mix_color(c1, c2, t):
+def mix(c1, c2, t):
+    t = max(0.0, min(1.0, t))
     return QColor(
         int(lerp(c1.red(), c2.red(), t)),
         int(lerp(c1.green(), c2.green(), t)),
@@ -133,61 +134,113 @@ def mix_color(c1, c2, t):
     )
 
 
-def text_label(text, size=10, weight=QFont.Normal, color=TEXT_MAIN, wrap=False):
-    lbl = QLabel(text)
-    lbl.setFont(ui_font(size, weight))
-    lbl.setWordWrap(wrap)
-    lbl.setStyleSheet(
+def label(text, size=9, weight=QFont.Normal, color=TEXT_BODY, wrap=False):
+    w = QLabel(text)
+    w.setFont(ui_font(size, weight))
+    w.setWordWrap(wrap)
+    w.setStyleSheet(
         f"color: rgba({color.red()}, {color.green()}, {color.blue()}, {color.alpha()});"
+        f"background: transparent;"
     )
-    return lbl
+    return w
 
 
-def make_input(placeholder):
-    inp = QLineEdit()
-    inp.setPlaceholderText(placeholder)
-    inp.setFont(ui_font(10))
-    inp.setFixedHeight(30)
-    inp.setStyleSheet("""
-        QLineEdit {
-            background: white;
-            border: 1px solid #9db8d2;
-            border-radius: 4px;
+def login_input(placeholder, height=28):
+    box = QLineEdit()
+    box.setPlaceholderText(placeholder)
+    box.setFont(ui_font(9))
+    box.setFixedHeight(height)
+    box.setStyleSheet(f"""
+        QLineEdit {{
+            background: rgba(255,255,255,250);
+            border: 1px solid {INPUT_BORDER.name()};
+            border-top-color: {INPUT_BORDER_TOP.name()};
+            border-radius: 3px;
             padding-left: 8px;
-            color: #1f3f5f;
-        }
-        QLineEdit:focus {
-            border: 1px solid #5d9bd5;
-            background: #fffef7;
-        }
+            padding-right: 8px;
+            color: {INPUT_TEXT.name()};
+            selection-background-color: #2a75b8;
+        }}
+        QLineEdit:focus {{
+            border: 1px solid {INPUT_FOCUS.name()};
+            background: white;
+        }}
     """)
-    return inp
+    return box
 
 
 # =========================================================
-# WINDOW BUTTONS
+# AERO GLASS PANELS
 # =========================================================
-class TitleBarButton(QWidget):
+class AeroPanel(QFrame):
+    def __init__(self, radius=5, white=False, parent=None):
+        super().__init__(parent)
+        self.radius = radius
+        self.white = white
+        self.setAttribute(Qt.WA_TranslucentBackground)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        outer = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        path = QPainterPath()
+        path.addRoundedRect(outer, self.radius, self.radius)
+
+        grad = QLinearGradient(outer.topLeft(), outer.bottomLeft())
+        if self.white:
+            grad.setColorAt(0.0, WHITE_TOP)
+            grad.setColorAt(1.0, WHITE_BOT)
+            border = WHITE_BORDER
+        else:
+            grad.setColorAt(0.0, GLASS_TOP)
+            grad.setColorAt(0.5, GLASS_MID)
+            grad.setColorAt(1.0, GLASS_BOT)
+            border = GLASS_BORDER
+
+        p.fillPath(path, grad)
+
+        gloss = QRectF(outer.left() + 1.5, outer.top() + 1.5,
+                       outer.width() - 3, outer.height() * 0.45)
+        gpath = QPainterPath()
+        r2 = max(1.0, self.radius - 1.5)
+        gpath.addRoundedRect(gloss, r2, r2)
+        p.fillPath(gpath, QColor(255, 255, 255, 80 if self.white else 60))
+
+        inner = QPainterPath()
+        inner.addRoundedRect(outer.adjusted(1, 1, -1, -1),
+                             max(1.0, self.radius - 1), max(1.0, self.radius - 1))
+        p.setPen(QPen(QColor(255, 255, 255, 110 if self.white else 80), 1))
+        p.drawPath(inner)
+
+        p.setPen(QPen(border, 1))
+        p.drawPath(path)
+
+
+# =========================================================
+# CAPTION KEYS (inset, separated glass buttons)
+# =========================================================
+class CaptionButton(QWidget):
     clicked = Signal()
 
-    def __init__(self, symbol, parent=None):
+    def __init__(self, kind="min", parent=None):
         super().__init__(parent)
-        self.symbol = symbol
+        self.kind = kind
         self._hover = 0.0
-        self.setFixedSize(28, 20)
+        self._press = 0.0
+        self.setFixedSize(34 if kind != "close" else 46, 22)
         self.setCursor(Qt.PointingHandCursor)
-        self._anim = QPropertyAnimation(self, b"hoverProgress", self)
-        self._anim.setDuration(160)
+        self._anim = QPropertyAnimation(self, b"hover", self)
+        self._anim.setDuration(130)
         self._anim.setEasingCurve(QEasingCurve.OutCubic)
 
     def get_hover(self):
         return self._hover
 
-    def set_hover(self, value):
-        self._hover = value
+    def set_hover(self, v):
+        self._hover = v
         self.update()
 
-    hoverProgress = Property(float, get_hover, set_hover)
+    hover = Property(float, get_hover, set_hover)
 
     def _go(self, target):
         self._anim.stop()
@@ -203,147 +256,89 @@ class TitleBarButton(QWidget):
 
     def mousePressEvent(self, e):
         if e.button() == Qt.LeftButton:
-            self.clicked.emit()
+            self._press = 1.0
+            self.update()
+
+    def mouseReleaseEvent(self, e):
+        if e.button() == Qt.LeftButton:
+            self._press = 0.0
+            self.update()
+            if self.rect().contains(e.position().toPoint()):
+                self.clicked.emit()
 
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-
-        rect = QRectF(self.rect()).adjusted(1, 1, -1, -1)
-        grad = QLinearGradient(rect.topLeft(), rect.bottomLeft())
-        grad.setColorAt(0, mix_color(QColor("#f9fdff"), QColor("#fff4c7"), self._hover))
-        grad.setColorAt(1, mix_color(QColor("#bdd8f0"), QColor("#f0d27a"), self._hover))
-
+        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
         path = QPainterPath()
         path.addRoundedRect(rect, 4, 4)
 
-        p.fillPath(path, grad)
-        p.setPen(QPen(QColor("#6b8ba9"), 1))
-        p.drawPath(path)
-
-        p.setPen(QPen(QColor("#24435e"), 1.4))
-        p.setFont(ui_font(9, QFont.Bold))
-        p.drawText(self.rect(), Qt.AlignCenter, self.symbol)
-
-
-# =========================================================
-# GLASS PANELS / CARDS
-# =========================================================
-class GlassCard(QFrame):
-    def __init__(self, radius=8, top=CARD_TOP, bottom=CARD_BOT, border=CARD_BORDER, parent=None):
-        super().__init__(parent)
-        self.radius = radius
-        self.top = top
-        self.bottom = bottom
-        self.border = border
-        self.setAttribute(Qt.WA_TranslucentBackground)
-
-    def paintEvent(self, _):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-
-        rect = QRectF(self.rect()).adjusted(1, 1, -1, -1)
-        path = QPainterPath()
-        path.addRoundedRect(rect, self.radius, self.radius)
+        if self.kind == "close":
+            top = mix(CLOSE_TOP, CLOSE_HV_TOP, self._hover)
+            bot = mix(CLOSE_BOT, CLOSE_HV_BOT, self._hover)
+            border = CLOSE_BORDER
+            glyph = QColor(255, 255, 255)
+        else:
+            top = mix(KEY_TOP, KEY_HV_TOP, self._hover)
+            bot = mix(KEY_BOT, KEY_HV_BOT, self._hover)
+            border = KEY_BORDER
+            glyph = KEY_GLYPH
 
         grad = QLinearGradient(rect.topLeft(), rect.bottomLeft())
-        grad.setColorAt(0, self.top)
-        grad.setColorAt(1, self.bottom)
-
+        grad.setColorAt(0.0, top)
+        grad.setColorAt(0.49, mix(top, bot, 0.35))
+        grad.setColorAt(0.50, mix(top, bot, 0.62))
+        grad.setColorAt(1.0, bot)
         p.fillPath(path, grad)
-        p.setPen(QPen(self.border, 1))
+
+        if self._press > 0.5:
+            p.fillPath(path, QColor(0, 0, 30, 40))
+
+        gloss = QRectF(rect.left() + 1.5, rect.top() + 1.5, rect.width() - 3, rect.height() * 0.44)
+        gpath = QPainterPath()
+        gpath.addRoundedRect(gloss, 3, 3)
+        p.fillPath(gpath, QColor(255, 255, 255, 90))
+
+        p.setPen(QPen(QColor(255, 255, 255, 150), 1))
+        inn = QPainterPath()
+        inn.addRoundedRect(rect.adjusted(1, 1, -1, -1), 3, 3)
+        p.drawPath(inn)
+        p.setPen(QPen(border, 1))
         p.drawPath(path)
 
-        gloss = QRectF(rect.left() + 1, rect.top() + 1, rect.width() - 2, rect.height() * 0.42)
-        gpath = QPainterPath()
-        gpath.addRoundedRect(gloss, self.radius - 1, self.radius - 1)
-        p.fillPath(gpath, QColor(255, 255, 255, 70))
-
-
-class MetricTile(GlassCard):
-    def __init__(self, label, value, note, parent=None):
-        super().__init__(radius=8, parent=parent)
-        self.setMinimumHeight(84)
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(14, 10, 14, 10)
-        lay.setSpacing(2)
-        lay.addWidget(text_label(label.upper(), 8, QFont.Bold, TEXT_SOFT))
-        lay.addWidget(text_label(value, 20, QFont.Bold, TEXT_DARK))
-        lay.addWidget(text_label(note, 9, QFont.Normal, TEXT_MUTED))
-
-
-class SectionCard(GlassCard):
-    def __init__(self, title, subtitle="", parent=None):
-        super().__init__(radius=8, parent=parent)
-        self.body = QVBoxLayout(self)
-        self.body.setContentsMargins(16, 14, 16, 14)
-        self.body.setSpacing(10)
-        self.body.addWidget(text_label(title, 12, QFont.Bold, TEXT_DARK))
-        if subtitle:
-            self.body.addWidget(text_label(subtitle, 9, QFont.Normal, TEXT_MUTED, True))
-
-
-class RowPanel(GlassCard):
-    def __init__(self, title, subtitle, status, parent=None):
-        super().__init__(
-            radius=6,
-            top=QColor("#ffffff"),
-            bottom=QColor("#eef5fb"),
-            border=QColor("#c4d6e8"),
-            parent=parent
-        )
-        self.setFixedHeight(52)
-
-        lay = QHBoxLayout(self)
-        lay.setContentsMargins(12, 8, 12, 8)
-
-        left = QVBoxLayout()
-        left.setSpacing(1)
-        left.addWidget(text_label(title, 10, QFont.Bold, TEXT_MAIN))
-        left.addWidget(text_label(subtitle, 9, QFont.Normal, TEXT_MUTED))
-
-        status_lbl = QLabel(status)
-        status_lbl.setFont(ui_font(9, QFont.Bold))
-        status_lbl.setStyleSheet("""
-            QLabel {
-                color: #28527a;
-                background: rgba(255,255,255,120);
-                border: 1px solid #aec4d9;
-                border-radius: 6px;
-                padding: 4px 8px;
-            }
-        """)
-
-        lay.addLayout(left, 1)
-        lay.addWidget(status_lbl, 0, Qt.AlignRight | Qt.AlignVCenter)
+        p.setPen(QPen(glyph, 1.4))
+        cx = self.width() / 2
+        cy = self.height() / 2 + 1
+        if self.kind == "min":
+            p.drawLine(int(cx - 5), int(cy + 4), int(cx + 5), int(cy + 4))
+        elif self.kind == "max":
+            p.setBrush(Qt.NoBrush)
+            p.drawRect(int(cx - 6), int(cy - 5), 12, 10)
+            p.drawLine(int(cx - 6), int(cy - 4), int(cx + 6), int(cy - 4))
+        else:
+            p.drawLine(int(cx - 5), int(cy - 5), int(cx + 5), int(cy + 5))
+            p.drawLine(int(cx + 5), int(cy - 5), int(cx - 5), int(cy + 5))
 
 
 # =========================================================
-# BUTTONS
+# AERO BLUE BUTTONS
 # =========================================================
-class Win7Button(QPushButton):
-    def __init__(self, text, primary=False, parent=None):
-        super().__init__(text, parent)
-        self.primary = primary
+class _GlossMixin:
+    def _init_anim(self):
         self._hover = 0.0
-        self.setFixedHeight(30)
-        self.setMinimumWidth(105)
-        self.setFont(ui_font(9, QFont.Bold))
-        self.setCursor(Qt.PointingHandCursor)
-        self.setFlat(True)
-
-        self._anim = QPropertyAnimation(self, b"hoverProgress", self)
+        self._press = 0.0
+        self._anim = QPropertyAnimation(self, b"hover", self)
         self._anim.setDuration(160)
         self._anim.setEasingCurve(QEasingCurve.OutCubic)
 
     def get_hover(self):
         return self._hover
 
-    def set_hover(self, value):
-        self._hover = value
+    def set_hover(self, v):
+        self._hover = v
         self.update()
 
-    hoverProgress = Property(float, get_hover, set_hover)
+    hover = Property(float, get_hover, set_hover)
 
     def _go(self, target):
         self._anim.stop()
@@ -357,37 +352,133 @@ class Win7Button(QPushButton):
     def leaveEvent(self, _):
         self._go(0.0)
 
+    def mousePressEvent(self, e):
+        if e.button() == Qt.LeftButton:
+            self._press = 1.0
+            self.update()
+
+    def mouseReleaseEvent(self, e):
+        if e.button() == Qt.LeftButton:
+            self._press = 0.0
+            self.update()
+            if self.rect().contains(e.position().toPoint()):
+                self.clicked.emit()
+
+
+def paint_aero_gloss(p, rect, radius, hover, press):
+    path = QPainterPath()
+    path.addRoundedRect(rect, radius, radius)
+
+    top_a = mix(BTN_TOP_A, BTN_HV_TOP_A, hover)
+    top_b = mix(BTN_TOP_B, BTN_HV_TOP_B, hover)
+    bot_a = mix(BTN_BOT_A, BTN_HV_BOT_A, hover)
+    bot_b = mix(BTN_BOT_B, BTN_HV_BOT_B, hover)
+
+    grad = QLinearGradient(rect.topLeft(), rect.bottomLeft())
+    grad.setColorAt(0.0, top_a)
+    grad.setColorAt(0.49, top_b)
+    grad.setColorAt(0.50, bot_a)
+    grad.setColorAt(1.0, bot_b)
+    p.fillPath(path, grad)
+
+    if press > 0.5:
+        p.fillPath(path, QColor(0, 0, 30, 40))
+
+    hi = QRectF(rect.left() + 2, rect.top() + 1.5, rect.width() - 4, rect.height() * 0.30)
+    hipath = QPainterPath()
+    rr = max(1.0, radius - 1.5)
+    hipath.addRoundedRect(hi, rr, rr)
+    hg = QLinearGradient(hi.topLeft(), hi.bottomLeft())
+    hg.setColorAt(0.0, QColor(255, 255, 255, 200))
+    hg.setColorAt(1.0, QColor(255, 255, 255, 40))
+    p.fillPath(hipath, hg)
+
+    refl = QRectF(rect.left() + 2, rect.center().y(), rect.width() - 4, rect.height() * 0.42)
+    rpath = QPainterPath()
+    rpath.addRoundedRect(refl, rr, rr)
+    rg = QLinearGradient(refl.topLeft(), refl.bottomLeft())
+    rg.setColorAt(0.0, QColor(255, 255, 255, 70))
+    rg.setColorAt(1.0, QColor(255, 255, 255, 0))
+    p.fillPath(rpath, rg)
+
+    p.setPen(QPen(QColor(255, 255, 255, 190), 1))
+    inner = QPainterPath()
+    inner.addRoundedRect(rect.adjusted(1, 1, -1, -1), max(1.0, radius - 1), max(1.0, radius - 1))
+    p.drawPath(inner)
+    p.setPen(QPen(BTN_EDGE_DARK, 1))
+    p.drawPath(path)
+
+
+class RoundArrowButton(_GlossMixin, QWidget):
+    clicked = Signal()
+
+    def __init__(self, text="\u2192", diameter=34, parent=None):
+        super().__init__(parent)
+        self.text = text
+        self.setFixedSize(diameter, diameter)
+        self.setCursor(Qt.PointingHandCursor)
+        self._init_anim()
+
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
+        rect = QRectF(self.rect()).adjusted(1.5, 1.5, -1.5, -1.5)
 
+        cg = QRadialGradient(QPointF(rect.center().x(), rect.top() + rect.height() * 0.32),
+                             rect.width() * 0.85)
+        cg.setColorAt(0.0, mix(QColor("#f4fbff"), QColor("#ffffff"), self._hover))
+        cg.setColorAt(0.4, mix(BTN_TOP_B, BTN_HV_TOP_B, self._hover))
+        cg.setColorAt(0.72, mix(BTN_BOT_A, BTN_HV_BOT_A, self._hover))
+        cg.setColorAt(1.0, mix(BTN_BOT_B, BTN_HV_BOT_B, self._hover))
+        p.setBrush(cg)
+        p.setPen(QPen(BTN_EDGE_DARK, 1.3))
+        p.drawEllipse(rect)
+
+        if self._press > 0.5:
+            p.setBrush(QColor(0, 0, 30, 40))
+            p.setPen(Qt.NoPen)
+            p.drawEllipse(rect)
+
+        cap = QRectF(rect.left() + 2, rect.top() + 1.5, rect.width() - 4, rect.height() * 0.42)
+        capPath = QPainterPath()
+        capPath.addEllipse(cap)
+        cg2 = QLinearGradient(cap.topLeft(), cap.bottomLeft())
+        cg2.setColorAt(0.0, QColor(255, 255, 255, 210))
+        cg2.setColorAt(1.0, QColor(255, 255, 255, 30))
+        p.fillPath(capPath, cg2)
+
+        p.setPen(QPen(QColor(255, 255, 255, 170), 1))
+        p.setBrush(Qt.NoBrush)
+        p.drawEllipse(rect.adjusted(1.5, 1.5, -1.5, -1.5))
+
+        p.setPen(QColor("#1c4f80"))
+        p.setFont(ui_font(15, QFont.Bold))
+        p.drawText(self.rect(), Qt.AlignCenter, self.text)
+
+
+class LoginButton(_GlossMixin, QWidget):
+    clicked = Signal()
+
+    def __init__(self, text="Button", parent=None):
+        super().__init__(parent)
+        self.text = text
+        self.setFixedHeight(32)
+        self.setMinimumWidth(120)
+        self.setCursor(Qt.PointingHandCursor)
+        self._init_anim()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
         rect = QRectF(self.rect()).adjusted(1, 1, -1, -1)
-        path = QPainterPath()
-        path.addRoundedRect(rect, 5, 5)
-
-        top_a = BTN_TOP if not self.primary else QColor("#fef7dc")
-        bot_a = BTN_BOT if not self.primary else QColor("#eab94f")
-        top_b = BTN_HOVER_TOP if not self.primary else QColor("#fff7d2")
-        bot_b = BTN_HOVER_BOT if not self.primary else QColor("#df9e2a")
-
-        grad = QLinearGradient(rect.topLeft(), rect.bottomLeft())
-        grad.setColorAt(0, mix_color(top_a, top_b, self._hover))
-        grad.setColorAt(1, mix_color(bot_a, bot_b, self._hover))
-
-        p.fillPath(path, grad)
-        p.setPen(QPen(BTN_BORDER, 1))
-        p.drawPath(path)
-
-        gloss = QRectF(rect.left() + 1, rect.top() + 1, rect.width() - 2, rect.height() * 0.46)
-        p.fillRect(gloss, QColor(255, 255, 255, 70))
-
-        p.setPen(QColor("#193650"))
-        p.setFont(self.font())
-        p.drawText(self.rect(), Qt.AlignCenter, self.text())
+        paint_aero_gloss(p, rect, radius=4, hover=self._hover, press=self._press)
+        p.setPen(QColor("#1c4f80"))
+        p.setFont(ui_font(11, QFont.DemiBold))
+        p.drawText(self.rect(), Qt.AlignCenter, self.text)
 
 
 # =========================================================
-# NAVIGATION BUTTON
+# SIDEBAR NAV BUTTONS
 # =========================================================
 class NavButton(QWidget):
     clicked = Signal(int)
@@ -396,32 +487,30 @@ class NavButton(QWidget):
         super().__init__(parent)
         self.index = index
         self.text = text
-        self._t = 0.0
         self._active = False
         self._hover = False
-
-        self.setFixedHeight(36)
+        self._t = 0.0
+        self.setFixedHeight(33)
         self.setCursor(Qt.PointingHandCursor)
-
-        self._anim = QPropertyAnimation(self, b"animProgress", self)
-        self._anim.setDuration(180)
+        self._anim = QPropertyAnimation(self, b"progress", self)
+        self._anim.setDuration(160)
         self._anim.setEasingCurve(QEasingCurve.OutCubic)
 
-    def get_t(self):
+    def get_progress(self):
         return self._t
 
-    def set_t(self, value):
-        self._t = value
+    def set_progress(self, v):
+        self._t = v
         self.update()
 
-    animProgress = Property(float, get_t, set_t)
+    progress = Property(float, get_progress, set_progress)
 
-    def setActive(self, active):
-        self._active = active
+    def setActive(self, value):
+        self._active = value
         self._retarget()
 
     def _retarget(self):
-        target = 1.0 if (self._active or self._hover) else 0.0
+        target = 1.0 if self._active or self._hover else 0.0
         self._anim.stop()
         self._anim.setStartValue(self._t)
         self._anim.setEndValue(target)
@@ -442,38 +531,107 @@ class NavButton(QWidget):
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-
-        rect = QRectF(self.rect()).adjusted(3, 2, -3, -2)
+        rect = QRectF(self.rect()).adjusted(1, 1, -1, -1)
         path = QPainterPath()
-        path.addRoundedRect(rect, 6, 6)
+        path.addRoundedRect(rect, 4, 4)
 
-        if self._t > 0.0:
+        if self._t > 0.01:
             grad = QLinearGradient(rect.topLeft(), rect.bottomLeft())
             if self._active:
-                grad.setColorAt(0, mix_color(NAV_HOV_TOP, NAV_SEL_TOP, self._t))
-                grad.setColorAt(1, mix_color(NAV_HOV_BOT, NAV_SEL_BOT, self._t))
+                grad.setColorAt(0.0, mix(QColor("#e4f2ff"), QColor("#ffffff"), min(0.5, self._t)))
+                grad.setColorAt(0.49, QColor("#bfe0fb"))
+                grad.setColorAt(0.50, QColor("#8ec4ef"))
+                grad.setColorAt(1.0, QColor("#5ba0db"))
             else:
-                grad.setColorAt(0, NAV_HOV_TOP)
-                grad.setColorAt(1, NAV_HOV_BOT)
-
+                grad.setColorAt(0.0, QColor(255, 255, 255, int(120 * self._t)))
+                grad.setColorAt(1.0, QColor(180, 212, 240, int(90 * self._t)))
             p.fillPath(path, grad)
-            p.setPen(QPen(NAV_BORDER, 1))
+            p.setPen(QPen(QColor(170, 205, 238, int(180 * self._t)), 1))
             p.drawPath(path)
+            if self._active:
+                hi = QRectF(rect.left() + 2, rect.top() + 1.5, rect.width() - 4, rect.height() * 0.40)
+                p.fillRect(hi, QColor(255, 255, 255, 90))
 
-        bullet_color = mix_color(TEXT_MUTED, QColor("#1d5688"), self._t)
         p.setPen(Qt.NoPen)
-        p.setBrush(bullet_color)
-        p.drawEllipse(12, self.height() // 2 - 3, 6, 6)
+        dot = QColor("#1d4e7e") if self._active else QColor(120, 152, 186)
+        p.setBrush(dot)
+        p.drawEllipse(QPointF(13, self.height() / 2), 2.7, 2.7)
 
-        p.setPen(mix_color(TEXT_MUTED, TEXT_DARK, self._t))
-        p.setFont(ui_font(9, QFont.Bold if self._active else QFont.Normal))
-        p.drawText(self.rect().adjusted(24, 0, -10, 0), Qt.AlignVCenter | Qt.AlignLeft, self.text)
+        p.setPen(QColor("#13456f") if self._active else TEXT_SOFT)
+        p.setFont(ui_font(9, QFont.DemiBold if self._active else QFont.Normal))
+        p.drawText(self.rect().adjusted(26, 0, -6, 0), Qt.AlignVCenter | Qt.AlignLeft, self.text)
 
 
 # =========================================================
-# MAIN WINDOW
+# TITLE ROW (transparent - sits ON the continuous frame)
 # =========================================================
-class Win7PipelineStudio(QWidget):
+class TitleRow(QWidget):
+    def __init__(self, parent_window):
+        super().__init__(parent_window)
+        self.parent_window = parent_window
+        self.setFixedHeight(30)
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(8, 0, 8, 0)
+        lay.setSpacing(0)
+
+        self.icon = QLabel()
+        self.icon.setFixedSize(18, 18)
+        self.icon.setStyleSheet("background: transparent;")
+        self.icon.paintEvent = self._paint_icon
+
+        self.title = QLabel("Pipeline API Studio")
+        self.title.setFont(ui_font(9, QFont.Normal))
+        self.title.setStyleSheet(f"color: {TITLE_TEXT.name()}; background: transparent; padding-left:6px;")
+
+        lay.addWidget(self.icon, 0, Qt.AlignVCenter)
+        lay.addWidget(self.title, 1, Qt.AlignVCenter)
+
+        keys = QHBoxLayout()
+        keys.setContentsMargins(0, 0, 0, 0)
+        keys.setSpacing(4)
+        b_min = CaptionButton("min")
+        b_max = CaptionButton("max")
+        b_close = CaptionButton("close")
+        b_min.clicked.connect(self.parent_window.showMinimized)
+        b_max.clicked.connect(self.parent_window.toggle_max)
+        b_close.clicked.connect(self.parent_window.close)
+        for b in (b_min, b_max, b_close):
+            keys.addWidget(b)
+        wrap = QWidget()
+        wrap.setAttribute(Qt.WA_TranslucentBackground)
+        wrap.setLayout(keys)
+        lay.addWidget(wrap, 0, Qt.AlignVCenter)
+
+    def _paint_icon(self, _):
+        p = QPainter(self.icon)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(1, 1, 16, 16)
+        g = QRadialGradient(QPointF(7, 6), 11)
+        g.setColorAt(0.0, QColor("#eaf6ff"))
+        g.setColorAt(0.5, QColor("#7cb8ec"))
+        g.setColorAt(1.0, QColor("#3a78b8"))
+        p.setBrush(g)
+        p.setPen(QPen(QColor("#2b5a8c"), 1))
+        p.drawEllipse(r)
+        p.setBrush(QColor(255, 255, 255, 160))
+        p.setPen(Qt.NoPen)
+        p.drawEllipse(QRectF(3.5, 2.5, 8, 5))
+
+    def setTitle(self, text):
+        self.title.setText(text)
+
+
+# =========================================================
+# MAIN WINDOW - draws ONE continuous glass frame
+# =========================================================
+GLOW = 6
+BORDER = 7
+TITLE_H = 30
+RADIUS = 8
+
+
+class PipelineAero(QWidget):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("Pipeline API Studio")
@@ -484,186 +642,166 @@ class Win7PipelineStudio(QWidget):
 
         self.drag_pos = None
         self.nav_buttons = []
-        self.action_buttons = []
-
         self._build_ui()
         self.select_page(0)
 
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
+        full = QRectF(self.rect())
 
-        rect = QRectF(self.rect()).adjusted(1, 1, -1, -1)
-        path = QPainterPath()
-        path.addRoundedRect(rect, 9, 9)
+        # soft outer glow halo
+        for i in range(GLOW):
+            a = int(34 * (1 - i / GLOW))
+            gr = full.adjusted(i + 0.5, i + 0.5, -(i + 0.5), - (i + 0.5))
+            gp = QPainterPath()
+            gp.addRoundedRect(gr, RADIUS + 1, RADIUS + 1)
+            p.setPen(QPen(QColor(70, 100, 134, a), 1))
+            p.drawPath(gp)
 
-        grad = QLinearGradient(rect.topLeft(), rect.bottomLeft())
-        grad.setColorAt(0, WINDOW_BG_TOP)
-        grad.setColorAt(1, WINDOW_BG_BOT)
+        rect = full.adjusted(GLOW + 0.5, GLOW + 0.5, -(GLOW + 0.5), -(GLOW + 0.5))
+        outer = QPainterPath()
+        outer.addRoundedRect(rect, RADIUS, RADIUS)
 
-        p.fillPath(path, grad)
-        p.setPen(QPen(WINDOW_BORDER, 1.2))
-        p.drawPath(path)
+        # ONE continuous glass fill across the whole frame
+        glass = QLinearGradient(rect.topLeft(), rect.bottomLeft())
+        glass.setColorAt(0.0, FRAME_TOP)
+        glass.setColorAt(0.10, FRAME_MID)
+        glass.setColorAt(0.42, FRAME_REFLECT)
+        glass.setColorAt(0.44, FRAME_MID)
+        glass.setColorAt(1.0, FRAME_LOW)
+        p.fillPath(outer, glass)
+
+        # brighter sweep over the top caption band (same piece, no seam)
+        p.save()
+        p.setClipPath(outer)
+        cap = QRectF(rect.left(), rect.top(), rect.width(), TITLE_H + 2)
+        capg = QLinearGradient(cap.topLeft(), cap.bottomLeft())
+        capg.setColorAt(0.0, QColor(255, 255, 255, 150))
+        capg.setColorAt(0.5, QColor(255, 255, 255, 70))
+        capg.setColorAt(1.0, QColor(255, 255, 255, 10))
+        p.fillRect(cap, capg)
+        # bright highlight along the very top edge
+        p.setPen(QPen(QColor(255, 255, 255, 210), 1))
+        p.drawLine(QPointF(rect.left() + RADIUS, rect.top() + 1),
+                   QPointF(rect.right() - RADIUS, rect.top() + 1))
+        p.restore()
+
+        # inner content cutout (off-white sits inside the border)
+        inner_rect = QRectF(
+            rect.left() + BORDER,
+            rect.top() + TITLE_H,
+            rect.width() - 2 * BORDER,
+            rect.height() - TITLE_H - BORDER,
+        )
+        inner_path = QPainterPath()
+        inner_path.addRoundedRect(inner_rect, 3, 3)
+        p.setPen(QPen(FRAME_INNER_DARK, 1))
+        p.drawPath(inner_path)
+        p.setPen(QPen(FRAME_INNER_HI, 1))
+        hp = QPainterPath()
+        hp.addRoundedRect(inner_rect.adjusted(1, 1, -1, -1), 3, 3)
+        p.drawPath(hp)
+
+        # outer frame edge
+        p.setPen(QPen(FRAME_OUTER_LINE, 1.4))
+        p.drawPath(outer)
 
     def _build_ui(self):
-        root = QVBoxLayout(self)
-        root.setContentsMargins(6, 6, 6, 6)
-        root.setSpacing(0)
+        self.titlerow = TitleRow(self)
+        self.body = self._build_body()
+        self.body.setParent(self)
+        self._reflow()
 
-        root.addWidget(self._build_titlebar())
-        root.addWidget(self._build_body(), 1)
-        root.addWidget(self._build_statusbar())
+    def resizeEvent(self, _):
+        self._reflow()
 
-    def _build_titlebar(self):
-        bar = GlassCard(
-            radius=8,
-            top=TITLE_TOP,
-            bottom=TITLE_BOT,
-            border=TITLE_EDGE
-        )
-        bar.setFixedHeight(38)
-
-        lay = QHBoxLayout(bar)
-        lay.setContentsMargins(12, 4, 8, 4)
-        lay.setSpacing(8)
-
-        icon = QLabel("◈")
-        icon.setFont(ui_font(12, QFont.Bold))
-        icon.setStyleSheet("color:#1c476d;")
-
-        self.title_text = QLabel("Pipeline API Studio")
-        self.title_text.setFont(ui_font(10, QFont.Bold))
-        self.title_text.setStyleSheet("color:#173653;")
-
-        lay.addWidget(icon)
-        lay.addWidget(self.title_text)
-        lay.addStretch(1)
-
-        btn_min = TitleBarButton("—")
-        btn_max = TitleBarButton("□")
-        btn_close = TitleBarButton("✕")
-
-        btn_min.clicked.connect(self.showMinimized)
-        btn_max.clicked.connect(self._toggle_max)
-        btn_close.clicked.connect(self.close)
-
-        lay.addWidget(btn_min)
-        lay.addWidget(btn_max)
-        lay.addWidget(btn_close)
-
-        return bar
+    def _reflow(self):
+        w = self.width()
+        h = self.height()
+        self.titlerow.setGeometry(GLOW + BORDER - 2, GLOW + 2,
+                                  w - 2 * (GLOW + BORDER) + 4, TITLE_H)
+        ix = GLOW + BORDER
+        iy = GLOW + TITLE_H
+        iw = w - 2 * (GLOW + BORDER)
+        ih = h - 2 * GLOW - TITLE_H - BORDER
+        self.body.setGeometry(ix, iy, iw, ih)
 
     def _build_body(self):
-        body = QWidget()
-        lay = QHBoxLayout(body)
-        lay.setContentsMargins(0, 6, 0, 6)
-        lay.setSpacing(8)
+        body = QWidget(self)
+        body.setStyleSheet("background: transparent;")
+        outer = QVBoxLayout(body)
+        outer.setContentsMargins(2, 2, 2, 2)
+        outer.setSpacing(0)
 
+        panel = AeroPanel(radius=3, white=True)
+        outer.addWidget(panel)
+
+        lay = QHBoxLayout(panel)
+        lay.setContentsMargins(12, 12, 12, 10)
+        lay.setSpacing(12)
         lay.addWidget(self._build_sidebar(), 0)
-        lay.addWidget(self._build_content(), 1)
-
+        lay.addWidget(self._build_main(), 1)
         return body
 
     def _build_sidebar(self):
-        side = GlassCard(
-            radius=8,
-            top=SIDEBAR_TOP,
-            bottom=SIDEBAR_BOT,
-            border=CARD_BORDER
-        )
-        side.setFixedWidth(235)
-
+        side = AeroPanel(radius=5)
+        side.setFixedWidth(244)
         lay = QVBoxLayout(side)
-        lay.setContentsMargins(10, 10, 10, 10)
-        lay.setSpacing(8)
+        lay.setContentsMargins(13, 13, 13, 12)
+        lay.setSpacing(9)
 
-        user_box = GlassCard(radius=8)
-        ub = QVBoxLayout(user_box)
-        ub.setContentsMargins(10, 10, 10, 10)
-        ub.setSpacing(2)
-        ub.addWidget(text_label("Automation Workspace", 11, QFont.Bold, TEXT_DARK))
-        ub.addWidget(text_label("Local machine API environment", 9, QFont.Normal, TEXT_MUTED))
-        ub.addWidget(text_label("User: Admin", 9, QFont.Normal, TEXT_MAIN))
-        lay.addWidget(user_box)
+        search_row = QHBoxLayout()
+        search_row.setSpacing(8)
+        self.search = login_input("Search", 27)
+        search_btn = RoundArrowButton("\u2192", 29)
+        search_row.addWidget(self.search, 1)
+        search_row.addWidget(search_btn, 0, Qt.AlignVCenter)
+        lay.addLayout(search_row)
 
-        lay.addSpacing(6)
-
-        nav_title = QLabel("TASKS")
-        nav_title.setFont(ui_font(8, QFont.Bold))
-        nav_title.setStyleSheet("color:#6d8195; padding-left:4px;")
-        lay.addWidget(nav_title)
+        lay.addSpacing(2)
+        lay.addWidget(label("TASKS", 8, QFont.Bold, TEXT_DIM))
 
         for i, page in enumerate(PAGES):
-            btn = NavButton(i, page.title)
-            btn.clicked.connect(self.select_page)
-            self.nav_buttons.append(btn)
-            lay.addWidget(btn)
+            b = NavButton(i, page.title)
+            b.clicked.connect(self.select_page)
+            self.nav_buttons.append(b)
+            lay.addWidget(b)
 
         lay.addStretch(1)
-        lay.addWidget(text_label("Local Automation Shell", 8, QFont.Normal, TEXT_SOFT))
 
+        bottom = QHBoxLayout()
+        bottom.setContentsMargins(0, 0, 0, 0)
+        bottom.setSpacing(8)
+        bottom.addWidget(label("User: Admin", 9, QFont.Normal, TEXT_BODY), 1)
+        cfg = RoundArrowButton("\u2699", 29)
+        cfg.clicked.connect(lambda: self.select_page(len(PAGES) - 1))
+        bottom.addWidget(cfg, 0, Qt.AlignRight)
+        lay.addLayout(bottom)
         return side
 
-    def _build_content(self):
-        wrap = QWidget()
-        outer = QVBoxLayout(wrap)
+    def _build_main(self):
+        main = QWidget()
+        main.setStyleSheet("background: transparent;")
+        outer = QVBoxLayout(main)
         outer.setContentsMargins(0, 0, 0, 0)
-        outer.setSpacing(8)
+        outer.setSpacing(11)
 
-        header = GlassCard(radius=8)
+        header = AeroPanel(radius=5)
+        header.setFixedHeight(88)
         h = QVBoxLayout(header)
-        h.setContentsMargins(16, 14, 16, 12)
-        h.setSpacing(8)
-
-        self.heading = QLabel("")
-        self.heading.setFont(ui_font(18, QFont.Bold))
-        self.heading.setStyleSheet("color:#173653;")
-
-        self.subtitle = QLabel("")
-        self.subtitle.setFont(ui_font(9))
-        self.subtitle.setWordWrap(True)
-        self.subtitle.setStyleSheet("color:#5f7a93;")
-
+        h.setContentsMargins(18, 12, 18, 12)
+        h.setSpacing(3)
+        self.heading = label("", 17, QFont.Bold, TEXT_TITLE)
+        self.subtitle = label("", 9, QFont.Normal, TEXT_BODY, True)
         h.addWidget(self.heading)
         h.addWidget(self.subtitle)
-
-        top_row = QHBoxLayout()
-        top_row.setSpacing(8)
-
-        self.search = QLineEdit()
-        self.search.setFont(ui_font(9))
-        self.search.setFixedHeight(30)
-        self.search.setStyleSheet("""
-            QLineEdit {
-                background: white;
-                border: 1px solid #9db8d2;
-                border-radius: 4px;
-                padding-left: 8px;
-                color: #1f3f5f;
-            }
-            QLineEdit:focus {
-                border: 1px solid #5d9bd5;
-                background: #fffef7;
-            }
-        """)
-
-        self.action_buttons = [
-            Win7Button("", primary=True),
-            Win7Button(""),
-            Win7Button("")
-        ]
-
-        top_row.addWidget(self.search, 1)
-        top_row.addWidget(self.action_buttons[0])
-        top_row.addWidget(self.action_buttons[1])
-        top_row.addWidget(self.action_buttons[2])
-
-        h.addLayout(top_row)
+        h.addStretch(1)
         outer.addWidget(header)
 
         self.stack = QStackedWidget()
-        for i, spec in enumerate(PAGES):
-            self.stack.addWidget(self._build_page(i, spec))
+        for _ in PAGES:
+            self.stack.addWidget(self._blank_page())
         outer.addWidget(self.stack, 1)
 
         self.fade = QGraphicsOpacityEffect()
@@ -671,216 +809,38 @@ class Win7PipelineStudio(QWidget):
         self.fade_anim = QPropertyAnimation(self.fade, b"opacity", self)
         self.fade_anim.setDuration(220)
         self.fade_anim.setEasingCurve(QEasingCurve.OutCubic)
+        return main
 
-        return wrap
-
-    def _build_statusbar(self):
-        status = GlassCard(
-            radius=8,
-            top=QColor("#edf6fd"),
-            bottom=QColor("#d7e7f5"),
-            border=CARD_BORDER
-        )
-        status.setFixedHeight(28)
-
-        lay = QHBoxLayout(status)
-        lay.setContentsMargins(12, 0, 12, 0)
-        lay.setSpacing(10)
-        lay.addWidget(text_label("Ready", 8, QFont.Bold, QColor("#295279")))
-        lay.addStretch(1)
-        lay.addWidget(text_label("Parser: standby", 8, QFont.Normal, TEXT_MUTED))
-        lay.addWidget(text_label("API: disconnected", 8, QFont.Normal, TEXT_MUTED))
-        return status
-
-    # -----------------------------------------------------
-    # PAGES
-    # -----------------------------------------------------
-    def _page_base(self):
+    def _blank_page(self):
         page = QWidget()
+        page.setStyleSheet("background: transparent;")
         lay = QVBoxLayout(page)
         lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(8)
-        return page, lay
-
-    def _metrics(self, items):
-        grid = QGridLayout()
-        grid.setHorizontalSpacing(8)
-        grid.setVerticalSpacing(8)
-        for i, item in enumerate(items):
-            grid.addWidget(MetricTile(*item), 0, i)
-        return grid
-
-    def _build_page(self, idx, spec):
-        if idx == 0:
-            return self.page_ui_dash()
-        if idx == 1:
-            return self.page_pipeline()
-        if idx == 2:
-            return self.page_model()
-        if idx == 3:
-            return self.page_api_controller()
-        if idx == 4:
-            return self.page_api_dash()
-        return self.page_config()
-
-    def page_ui_dash(self):
-        page, lay = self._page_base()
-        lay.addLayout(self._metrics([
-            ("Session", "Running", "Main window loaded"),
-            ("Modules", "6", "Navigation tabs online"),
-            ("Theme", "Aero", "Windows 7 style active")
-        ]))
-
-        box = SectionCard("Operator workspace", "General session overview and live shell modules.")
-        box.body.addWidget(RowPanel("Desktop shell", "Frameless Aero-like shell with animated tabs", "Active"))
-        box.body.addWidget(RowPanel("Window actions", "Minimize, maximize, drag, page transitions", "Ready"))
-        box.body.addWidget(RowPanel("UI state", "Visual shell loaded and responsive", "Healthy"))
-        lay.addWidget(box)
-        lay.addStretch(1)
+        lay.addWidget(AeroPanel(radius=5, white=True), 1)
         return page
 
-    def page_pipeline(self):
-        page, lay = self._page_base()
-        lay.addLayout(self._metrics([
-            ("Stacks", "04", "Registered workflows"),
-            ("Queue", "00", "No pending jobs"),
-            ("Last check", "OK", "No XML errors")
-        ]))
-
-        box = SectionCard("Pipeline stages", "Execution flow prepared for local automation routines.")
-        box.body.addWidget(RowPanel("01 · Source read", "Load excel, csv, db, or local data source", "Ready"))
-        box.body.addWidget(RowPanel("02 · XML convert", "Convert model pattern into runtime object", "Ready"))
-        box.body.addWidget(RowPanel("03 · Data treatment", "Apply rules, functions, and field mappings", "Ready"))
-        box.body.addWidget(RowPanel("04 · Output persist", "Send treated output to target engine", "Waiting"))
-        lay.addWidget(box)
-        lay.addStretch(1)
-        return page
-
-    def page_model(self):
-        page, lay = self._page_base()
-
-        row = QHBoxLayout()
-        row.setSpacing(8)
-
-        left = SectionCard("Model metadata")
-        left.body.addWidget(make_input("model_name"))
-        left.body.addWidget(make_input("version"))
-        left.body.addWidget(make_input("date_creation"))
-        left.body.addWidget(make_input("page_name"))
-
-        right = SectionCard("Structure rules")
-        right.body.addWidget(make_input("header_index"))
-        right.body.addWidget(make_input("row_s, col_s, row_e, col_e"))
-        right.body.addWidget(make_input("function"))
-        right.body.addWidget(make_input("engine.table_name"))
-
-        row.addWidget(left, 1)
-        row.addWidget(right, 1)
-
-        lay.addLayout(row)
-
-        cols = SectionCard("Column definitions", "Build or inspect the XML column mapping rules.")
-        cols.body.addWidget(RowPanel("col_1", "final_name=column_name · type=int · nullable=false", "Mapped"))
-        cols.body.addWidget(RowPanel("col_2", "final_name=created_at · type=date · nullable=true", "Draft"))
-        cols.body.addWidget(RowPanel("col_3", "final_name=source_file · type=str · nullable=true", "Draft"))
-        lay.addWidget(cols)
-
-        lay.addStretch(1)
-        return page
-
-    def page_api_controller(self):
-        page, lay = self._page_base()
-        lay.addLayout(self._metrics([
-            ("Server", "Offline", "Local API stopped"),
-            ("Port", "8000", "Default port"),
-            ("Routes", "05", "Prepared endpoints")
-        ]))
-
-        routes = SectionCard("API routes", "Control the local API and inspect the available endpoints.")
-        routes.body.addWidget(RowPanel("GET /health", "Basic health verification endpoint", "Idle"))
-        routes.body.addWidget(RowPanel("POST /model/convert", "Convert XML model to object", "Idle"))
-        routes.body.addWidget(RowPanel("POST /pipeline/run", "Execute complete stack", "Idle"))
-        routes.body.addWidget(RowPanel("GET /pipeline/logs", "Fetch recent execution logs", "Idle"))
-        lay.addWidget(routes)
-
-        lay.addStretch(1)
-        return page
-
-    def page_api_dash(self):
-        page, lay = self._page_base()
-        lay.addLayout(self._metrics([
-            ("Requests", "0/min", "No traffic"),
-            ("Latency", "-- ms", "No measurements"),
-            ("Failures", "0", "No errors")
-        ]))
-
-        feed = SectionCard("Execution feed", "Live monitor for traffic, warnings, stack activity, and recent logs.")
-        feed.body.addWidget(RowPanel("No live route", "Start the API controller to see real-time events", "Waiting"))
-        feed.body.addWidget(RowPanel("No parser warning", "Converter has not emitted warnings", "Clean"))
-        feed.body.addWidget(RowPanel("No pipeline execution", "Run a pipeline to populate activity", "Idle"))
-        lay.addWidget(feed)
-
-        lay.addStretch(1)
-        return page
-
-    def page_config(self):
-        page, lay = self._page_base()
-
-        row = QHBoxLayout()
-        row.setSpacing(8)
-
-        left = SectionCard("Workspace paths")
-        left.body.addWidget(make_input("models/"))
-        left.body.addWidget(make_input("pipelines/"))
-        left.body.addWidget(make_input("logs/"))
-
-        right = SectionCard("API defaults")
-        right.body.addWidget(make_input("host = localhost"))
-        right.body.addWidget(make_input("port = 8000"))
-        right.body.addWidget(make_input("log_level = INFO"))
-
-        row.addWidget(left, 1)
-        row.addWidget(right, 1)
-        lay.addLayout(row)
-
-        parser = SectionCard("Parser behavior", "Settings related to the XML converter and local execution rules.")
-        parser.body.addWidget(RowPanel("Attribute parsing", "Accept quoted and unquoted attributes", "Enabled"))
-        parser.body.addWidget(RowPanel("Repeated nodes", "Convert repeated same-level tags into lists", "Enabled"))
-        parser.body.addWidget(RowPanel("Malformed leaf tolerance", "Handle draft XML nodes during editing", "Enabled"))
-        lay.addWidget(parser)
-
-        lay.addStretch(1)
-        return page
-
-    # -----------------------------------------------------
-    # BEHAVIOR
-    # -----------------------------------------------------
     def select_page(self, index):
         page = PAGES[index]
-
         self.heading.setText(page.title)
         self.subtitle.setText(page.subtitle)
         self.search.setPlaceholderText(page.search_hint)
-
-        for btn, label in zip(self.action_buttons, page.actions):
-            btn.setText(label)
-
+        self.titlerow.setTitle(f"Pipeline API Studio - {page.title}")
         for i, nav in enumerate(self.nav_buttons):
             nav.setActive(i == index)
-
         self.stack.setCurrentIndex(index)
         self.fade_anim.stop()
         self.fade_anim.setStartValue(0.0)
         self.fade_anim.setEndValue(1.0)
         self.fade_anim.start()
 
-    def _toggle_max(self):
+    def toggle_max(self):
         self.showNormal() if self.isMaximized() else self.showMaximized()
 
-    # drag window
     def mousePressEvent(self, e):
-        if e.button() == Qt.LeftButton:
+        if e.button() == Qt.LeftButton and e.position().y() <= GLOW + TITLE_H:
             self.drag_pos = e.globalPosition().toPoint() - self.frameGeometry().topLeft()
+        else:
+            self.drag_pos = None
 
     def mouseMoveEvent(self, e):
         if self.drag_pos is not None and e.buttons() & Qt.LeftButton and not self.isMaximized():
@@ -889,16 +849,12 @@ class Win7PipelineStudio(QWidget):
     def mouseReleaseEvent(self, _):
         self.drag_pos = None
 
-
 def main():
     app = QApplication(sys.argv)
     app.setApplicationName("Pipeline API Studio")
-
-    w = Win7PipelineStudio()
+    w = PipelineAero()
     w.show()
-
     sys.exit(app.exec())
-
 
 if __name__ == "__main__":
     main()

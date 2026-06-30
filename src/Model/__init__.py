@@ -20,11 +20,11 @@ from datetime import datetime
 
 # Defines a relation between my names standard and pandas/numpy dtypes
 VARTYPES = {
-    "Integer": np.int8,
-    "String":  np.str_,
-    "Double":  np.double,
-    "Date":    np.datetime64,
-    "Long":    np.longlong,
+    "int":     int,
+    "str":     str,
+    "double":  float,
+    "date":    "datetime64[ns]",
+    "long":    int,
 }
 
 def _as_list(value) -> list:
@@ -49,12 +49,13 @@ class PAGE:
         col_e:int = 0
         hd_index:int = 0 
 
-    function:object = None
-
     class TB_STRUCTURE:
         """how each column in the table must be"""
-        column_association = []
+        column_association = {}
         df:DataFrame
+
+    function:object = None
+    structure:TB_STRUCTURE = None
 
     def __init__(self, pages:list):
         self.delimiter = self.Delimiter()
@@ -64,8 +65,20 @@ class PAGE:
             setattr(self.delimiter, k, v)
 
         # ADAPT FOR MULTIPLE PAGES
+        cols_nm = []
+        cols_tp = []
+        self.structure = self.TB_STRUCTURE()
+
+        for col in pages["columns"]["column"]:
+            cols_nm.append(col["final_name"])
+            cols_tp.append(VARTYPES[col["type"]])
+            self.structure.column_association[col["col_id"]] = col["final_name"]
         
-        
+        self.structure.df = DataFrame(columns=cols_nm).astype(dict(zip(cols_nm, cols_tp)))
+
+        namespace = {}
+        exec(pages["function"]["value"], namespace)
+        self.function = namespace["custom_converter"]
 
 class MODEL:
     """
@@ -78,12 +91,12 @@ class MODEL:
     url: str = ""               # Save the url to connect with Database
     engine: Engine = None       # Contains the main connection engine for SQLALchemy
     path: str = ""              # Contains the file path
+    xml_mdl:XML = None            # Contains the xml version of this model
 
-    pages: list[list] = None    # list of PAGE objects
+    pages: Optional[list[PAGE] | PAGE] = None    # list of PAGE objects
 
     def __init__(self, table_name: str = "main"):
         self.table_name = table_name
-        self.pages = []
 
 def _is_unique(pages_xml: dict) -> bool:
     """Rule 1: <pages unique=...> decides single-page vs. multi-page."""
@@ -107,25 +120,31 @@ def load_models():
             # Generate all xml objects
             xml = XML(path)
             # Generate based in xml all models
-            obj = gen_object_models(xml)
+            obj = gen_object_models(xml, path)
             obj.path = path
-            models |= {i: [xml, obj]}
+            models[i] = [xml, obj]
             i += 1
 
+    pass
+
 # Function in charge of generate the XML objects that will be used
-def gen_object_models(xml: XML) -> MODEL:
+def gen_object_models(xml: XML, path:str) -> MODEL:
     engine_info = xml.find_element(by=By.name, type_src="engine")[0][0]
 
     # Set first informations
     mdl = MODEL(table_name=engine_info["table_name"]["value"])
+    mdl.path = path
 
     mdl.mdl_name = xml.find_element(by=By.name, type_src="model_name")[0][0]["value"]
 
     # Define the engine and the url connection
     (mdl.engine, mdl.url) = create_engine_object(engine_info)
+    
+    pages = xml.find_element(by=By.name, type_src="pages")[0][0]
+    if type(pages) == dict: mdl.pages = PAGE(pages=pages) 
+    elif type(pages) == list: mdl.pages = [PAGE(page=page) for page in pages]
 
-    mdl.pages = PAGE(pages=
-        xml.find_element(by=By.name, type_src="pages")[0][0])
+    mdl.xml_mdl = xml
 
     return mdl
 
@@ -159,5 +178,3 @@ def make_model_patern():
     return patern_xml.elements
 
 url_patern = getenv("url_patern")
-
-load_models()
