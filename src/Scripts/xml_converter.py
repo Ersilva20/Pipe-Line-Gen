@@ -1,5 +1,6 @@
 from typing import Optional
 from os.path import exists
+from src import folder_path, model_patern_name
 import re
 
 try:
@@ -11,8 +12,7 @@ except ImportError:
         name = 1
         path = 2
         attribute = 3
-
-
+    
 class XML:
     """
     XML class is a class that converts xml files into python dictionaries.
@@ -309,3 +309,66 @@ class XML:
 
         self.elements = caller(value, path, self.elements)
         return self.elements
+
+def save_xml(content:str, name:str) -> bool:
+    TAB = "    "
+    VALUE = "value"
+
+    voids_elements = {"column", "sheet", "engine"}
+    childs_type = [list, dict]
+
+    pat_elements = ("<%s>\n%s</%s>", "<%s/>")
+    pat_attribute = " %s=\"%s\""
+
+    def convert_xml(elements_infos:dict, parent_element="mdl", layer=0) -> str:
+        def gen_tuple(elements) -> tuple:
+            spot1 = []
+            spot2 = []
+
+            for key, content in elements.items():
+                # Just Attributes And Values
+                if type(content) == list:
+                    spot1 += [key] * len(content)
+                    spot2 += [info for info in content]
+                else:
+                    spot1 += [key]
+                    spot2 += [content]
+        
+            return zip(spot1, spot2)
+
+        is_value:bool = False
+        is_attribute:bool = False
+        is_nestfields_elements:bool = False
+
+        str_attribute:str = ""
+        str_nestfields:str = ""
+
+        for key, info in gen_tuple(elements_infos):
+            is_value = key == VALUE
+            is_attribute = type(info) not in childs_type and not is_value
+            is_nestfields_elements = not is_attribute and not is_value
+
+            if is_value: str_nestfields += str(info + "\n")
+
+            if is_attribute: str_attribute += pat_attribute % (key, info)
+
+            if is_nestfields_elements: str_nestfields += convert_xml(info, key, layer+1)
+
+        desloc_i = int(parent_element in voids_elements)
+        tabs = TAB*layer
+
+        format = (
+            (parent_element + str_attribute, str_nestfields, parent_element),
+            (parent_element + str_attribute)
+        )
+
+        return str(pat_elements[desloc_i] % format[desloc_i] + "\n")
+    path_to_save = folder_path + (model_patern_name % name["value"])
+    if exists(path_to_save):
+        return False
+
+    with open(path_to_save, "w", encoding="utf-8") as f:
+        f.write(content)
+        f.close()
+
+    return True
