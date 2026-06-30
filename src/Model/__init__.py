@@ -1,4 +1,6 @@
 # Main imports
+from typing import Optional
+
 from sqlalchemy import Engine, create_engine
 
 # Support imports
@@ -37,41 +39,33 @@ class PAGE:
     its delimiters, header index, the treat function text, a types dict mapping
     each column to its dtype, and an empty typed DataFrame matching those columns.
     """
+    pg_name:Optional[str | int]
+    """page name or id for xml and excel files"""
+    class Delimiter:
+        """Set all table delimiters to avoid columns and rows"""
+        row_s:int = 0
+        row_e:int = 0
+        col_s:int = 0
+        col_e:int = 0
+        hd_index:int = 0 
 
-    page_name: str = ""
-    header_index: int = 0
-    delimiters: dict = None       # row_s / col_s / row_e / col_e
-    function: str = ""            # pandas treat function, stored as text
+    function:object = None
 
-    types: dict = None            # {column name: dtype} for pandas / to_sql
-    DataFrameModel: DataFrame = None
-    table_name: str = ""          # destination table name for to_sql
+    class TB_STRUCTURE:
+        """how each column in the table must be"""
+        column_association = []
+        df:DataFrame
 
-    def __init__(self, page_xml: dict, table_name: str = "main"):
-        self.table_name = table_name
-        self.page_name = page_xml.get("page_name", {}).get("value", "") \
-            if isinstance(page_xml.get("page_name"), dict) else page_xml.get("page_name", "")
-        self.header_index = int(page_xml.get("header_index", {}).get("value", 0)) \
-            if isinstance(page_xml.get("header_index"), dict) else int(page_xml.get("header_index", 0) or 0)
-        self.delimiters = page_xml.get("delimiters", {})
-        self.function = page_xml.get("function", {}).get("value", "") \
-            if isinstance(page_xml.get("function"), dict) else page_xml.get("function", "")
+    def __init__(self, pages:list):
+        self.delimiter = self.Delimiter()
+        self.pg_name = pages["page_name"]["value"] if "page_name" in pages else "page_main"
+        self.delimiter.hd_index = pages["header_index"]["value"]
+        for k, v in pages["delimiters"].items():
+            setattr(self.delimiter, k, v)
 
-        columns_xml = page_xml.get("columns", {})
-        self.set_types(columns_xml)
-        self.define_dataframe_model()
-
-    # Build the column -> dtype dict (used by pandas .astype and to_sql)
-    def set_types(self, columns_xml: dict):
-        # Simple loop though all columns infos, mapping each to its dtype
-        self.types = {
-            col["final_name"]: VARTYPES[col["type"]]
-            for col in _as_list(columns_xml.get("column"))
-        }
-
-    def define_dataframe_model(self):
-        self.DataFrameModel = DataFrame(columns=list(self.types.keys()))
-        self.DataFrameModel = self.DataFrameModel.astype(self.types)
+        # ADAPT FOR MULTIPLE PAGES
+        
+        
 
 class MODEL:
     """
@@ -85,7 +79,7 @@ class MODEL:
     engine: Engine = None       # Contains the main connection engine for SQLALchemy
     path: str = ""              # Contains the file path
 
-    pages: list = None          # list of PAGE objects
+    pages: list[list] = None    # list of PAGE objects
 
     def __init__(self, table_name: str = "main"):
         self.table_name = table_name
@@ -121,26 +115,17 @@ def load_models():
 # Function in charge of generate the XML objects that will be used
 def gen_object_models(xml: XML) -> MODEL:
     engine_info = xml.find_element(by=By.name, type_src="engine")[0][0]
-    (engine, url) = create_engine_object(engine_info)
 
     # Set first informations
     mdl = MODEL(table_name=engine_info["table_name"]["value"])
 
     mdl.mdl_name = xml.find_element(by=By.name, type_src="model_name")[0][0]["value"]
-    mdl.engine = engine
-    mdl.url = url
 
-    # Set second informations in model
-    pages_xml = xml.find_element(by=By.name, type_src="pages")[0][0]
+    # Define the engine and the url connection
+    (mdl.engine, mdl.url) = create_engine_object(engine_info)
 
-    # Rule 1: if unique, go straight to the single <page>; otherwise it is a list
-    if _is_unique(pages_xml):
-        page_entries = _as_list(pages_xml.get("page"))[:1]
-    else:
-        page_entries = _as_list(pages_xml.get("page"))
-
-    for page_xml in page_entries:
-        mdl.pages.append(PAGE(page_xml, table_name=engine_info["table_name"]))
+    mdl.pages = PAGE(pages=
+        xml.find_element(by=By.name, type_src="pages")[0][0])
 
     return mdl
 
