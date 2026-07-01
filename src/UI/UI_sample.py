@@ -22,7 +22,8 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QApplication, QWidget, QFrame, QLabel, QVBoxLayout, QHBoxLayout,
-    QStackedWidget, QLineEdit, QGraphicsOpacityEffect, QScrollArea, QSizePolicy
+    QStackedWidget, QLineEdit, QGraphicsOpacityEffect, QScrollArea, QSizePolicy,
+    QDialog, QComboBox, QFileDialog
 )
 
 
@@ -97,26 +98,40 @@ class PageSpec:
     search_hint: str
 
 
-@dataclass(frozen=True)
+@dataclass
 class StackItem:
     name: str
     created: str          # "2026-06-30  14:22"
     status: str           # waiting | paused | running | done | failed
     model: str
-    files: tuple          # tuple of file names
+    files: list           # list of file names (mutable)
+
+
+# models the user can choose from in the Add window
+AVAILABLE_MODELS = [
+    "invoice_columns_v3",
+    "customer_master_v2",
+    "manifest_delims_v1",
+    "tax_lookup_v5",
+    "catalog_pattern_v4",
+    "regional_master_v7",
+    "generic_delimited_v1",
+]
 
 
 SAMPLE_STACKS = [
     StackItem("Invoices Q2 Extract", "2026-06-30  14:22", "running",
-              "invoice_columns_v3", ("apr_invoices.xml", "may_invoices.xml", "jun_invoices.xml")),
+              "invoice_columns_v3", ["apr_invoices.xml", "may_invoices.xml", "jun_invoices.xml"]),
     StackItem("Customer Merge Nightly", "2026-06-29  02:00", "done",
-              "customer_master_v2", ("crm_dump.csv", "legacy_accounts.csv")),
+              "customer_master_v2", ["crm_dump.csv", "legacy_accounts.csv"]),
     StackItem("Shipping Manifest Parse", "2026-06-28  09:15", "failed",
-              "manifest_delims_v1", ("manifest_0628.xml",)),
+              "manifest_delims_v1", ["manifest_0628.xml"]),
     StackItem("Tax Codes Reload", "2026-06-27  17:40", "paused",
-              "tax_lookup_v5", ("tax_codes_2026.csv", "regions.csv", "overrides.csv")),
+              "tax_lookup_v5", ["tax_codes_2026.csv", "regions.csv", "overrides.csv"]),
     StackItem("Product Catalog Sync", "2026-06-27  11:05", "waiting",
-              "catalog_pattern_v4", ("catalog_full.xml", "prices.csv")),
+              "catalog_pattern_v4", ["catalog_full.xml", "prices.csv"]),
+    StackItem("Vendor Feed Import", "2026-06-26  08:30", "waiting",
+              "generic_delimited_v1", ["vendors.csv"]),
 ]
 
 
@@ -1353,21 +1368,95 @@ class FlowRow(QWidget):
 
 
 # =========================================================
+# DRAG HANDLE + CLOSE (X) BUTTON for stack cards
+# =========================================================
+class DragHandle(QWidget):
+    """Three horizontal bars. Enabled only for 'waiting' cards; when disabled
+    it renders greyed and does not initiate a drag."""
+
+    def __init__(self, enabled=True, parent=None):
+        super().__init__(parent)
+        self._enabled = enabled
+        self.setFixedSize(16, CARD_HEADER_H)
+        self.setCursor(Qt.OpenHandCursor if enabled else Qt.ForbiddenCursor)
+        self.setToolTip("Drag to reorder (waiting only)" if enabled
+                        else "Only waiting stacks can be reordered")
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        cx = self.width() / 2
+        cy = self.height() / 2
+        col = QColor("#5b83a8") if self._enabled else QColor(180, 195, 210)
+        p.setPen(QPen(col, 2))
+        for dy in (-5, 0, 5):
+            p.drawLine(QPointF(cx - 5, cy + dy), QPointF(cx + 5, cy + dy))
+
+
+class CloseX(QWidget):
+    """A small round red-tinted X button used to delete a row / stack."""
+    clicked = Signal()
+
+    def __init__(self, size=18, parent=None):
+        super().__init__(parent)
+        self._hover = 0.0
+        self.setFixedSize(size, size)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setToolTip("Remove")
+
+    def enterEvent(self, _):
+        self._hover = 1.0
+        self.update()
+
+    def leaveEvent(self, _):
+        self._hover = 0.0
+        self.update()
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.LeftButton:
+            self.clicked.emit()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        base_top = mix(QColor(244, 220, 216), QColor(236, 150, 138), self._hover)
+        base_bot = mix(QColor(228, 190, 184), QColor(206, 78, 64), self._hover)
+        g = QRadialGradient(QPointF(r.center().x(), r.top() + r.height() * 0.3), r.width())
+        g.setColorAt(0.0, mix(base_top, QColor("#ffffff"), 0.3))
+        g.setColorAt(1.0, base_bot)
+        p.setBrush(g)
+        p.setPen(QPen(mix(QColor("#b23b2a"), QColor("#7a2418"), self._hover), 1))
+        p.drawEllipse(r)
+        # the X glyph
+        glyph = QColor("#ffffff") if self._hover > 0.5 else QColor("#9a3020")
+        p.setPen(QPen(glyph, 1.6))
+        cx, cy = r.center().x(), r.center().y()
+        d = 3.2
+        p.drawLine(QPointF(cx - d, cy - d), QPointF(cx + d, cy + d))
+        p.drawLine(QPointF(cx + d, cy - d), QPointF(cx - d, cy + d))
+
+
+# =========================================================
 # STACK CARD (expandable) - used in Screen 2
 # =========================================================
 CARD_HEADER_H = 46   # uniform header height so every collapsed card matches
 
 
 class StackCard(QFrame):
+    deleteRequested = Signal(object)     # emits self
+    moveRequested = Signal(object, int)  # emits (self, direction) direction -1 up / +1 down
+
     def __init__(self, item, parent=None):
         super().__init__(parent)
         self.item = item
         self._expanded = False
+        self._can_move = (item.status == "waiting")
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
 
         self.root = QVBoxLayout(self)
-        self.root.setContentsMargins(12, 0, 12, 0)
+        self.root.setContentsMargins(8, 0, 10, 0)
         self.root.setSpacing(0)
 
         # header lives in a fixed-height strip so every collapsed card is
@@ -1377,22 +1466,35 @@ class StackCard(QFrame):
         header_strip.setFixedHeight(CARD_HEADER_H)
         head = QHBoxLayout(header_strip)
         head.setContentsMargins(0, 0, 0, 0)
-        head.setSpacing(10)
+        head.setSpacing(8)
+
+        # (left) drag handle - enabled only for waiting stacks
+        self.handle = DragHandle(enabled=self._can_move)
+        self.handle.installEventFilter(self)
+        head.addWidget(self.handle, 0, Qt.AlignVCenter)
+
         left = QVBoxLayout()
         left.setSpacing(1)
         left.addWidget(label(item.name, 11, QFont.DemiBold, TEXT_TITLE))
         left.addWidget(label(item.created, 8, QFont.Normal, TEXT_DIM))
         head.addLayout(left, 1)
+
         head.addWidget(StatusPill(item.status), 0, Qt.AlignVCenter)
         self.expander = _ExpanderArrow()
         self.expander.clicked.connect(self.toggle)
         head.addWidget(self.expander, 0, Qt.AlignVCenter)
+
+        # (right) close X - deletes this stack
+        self.closex = CloseX(18)
+        self.closex.clicked.connect(lambda: self.deleteRequested.emit(self))
+        head.addWidget(self.closex, 0, Qt.AlignVCenter)
+
         self.root.addWidget(header_strip)
 
         self.detail = QWidget()
         self.detail.setStyleSheet("background: transparent;")
         dl = QVBoxLayout(self.detail)
-        dl.setContentsMargins(2, 2, 2, 10)
+        dl.setContentsMargins(8, 2, 2, 10)
         dl.setSpacing(6)
         model_row = QHBoxLayout()
         model_row.setSpacing(8)
@@ -1407,6 +1509,28 @@ class StackCard(QFrame):
         dl.addWidget(chips)
         self.detail.setVisible(False)
         self.root.addWidget(self.detail)
+
+    # --- drag handling: use the handle as the grab point ---
+    def eventFilter(self, obj, ev):
+        if obj is self.handle and self._can_move:
+            from PySide6.QtCore import QEvent
+            if ev.type() == QEvent.MouseButtonPress and ev.button() == Qt.LeftButton:
+                self._drag_start_y = ev.globalPosition().y()
+                self.handle.setCursor(Qt.ClosedHandCursor)
+                return True
+            if ev.type() == QEvent.MouseMove and hasattr(self, "_drag_start_y"):
+                dy = ev.globalPosition().y() - self._drag_start_y
+                # once dragged more than half a card height, ask to move
+                if abs(dy) > CARD_HEADER_H * 0.7:
+                    self.moveRequested.emit(self, 1 if dy > 0 else -1)
+                    self._drag_start_y = ev.globalPosition().y()
+                return True
+            if ev.type() == QEvent.MouseButtonRelease:
+                self.handle.setCursor(Qt.OpenHandCursor)
+                if hasattr(self, "_drag_start_y"):
+                    del self._drag_start_y
+                return True
+        return super().eventFilter(obj, ev)
 
     def toggle(self):
         self._expanded = not self._expanded
@@ -1438,13 +1562,21 @@ class StackListPage(QWidget):
     def __init__(self, stacks, parent=None):
         super().__init__(parent)
         self.setStyleSheet("background: transparent;")
+        self._stacks = list(stacks)      # the data model (order matters)
+        self._filter = ""
+        self._auto_seq = len(stacks)     # for auto-naming new stacks
+
         root = QVBoxLayout(self)
         root.setContentsMargins(16, 14, 16, 16)
         root.setSpacing(10)
 
         top = QHBoxLayout()
         top.addWidget(label("Stacks", 12, QFont.Bold, TEXT_TITLE), 1)
+        self.count_lbl = label("", 8, QFont.Normal, TEXT_DIM)
+        top.addWidget(self.count_lbl, 0, Qt.AlignVCenter)
+        top.addSpacing(10)
         self.add_btn = AddButton("Add")
+        self.add_btn.clicked.connect(self.open_add_dialog)
         top.addWidget(self.add_btn, 0, Qt.AlignRight)
         root.addLayout(top)
 
@@ -1470,11 +1602,522 @@ class StackListPage(QWidget):
         self.list_lay = QVBoxLayout(holder)
         self.list_lay.setContentsMargins(2, 2, 2, 2)
         self.list_lay.setSpacing(8)
-        for s in stacks:
-            self.list_lay.addWidget(StackCard(s))
-        self.list_lay.addStretch(1)
         scroll.setWidget(holder)
         root.addWidget(scroll, 1)
+
+        # empty-state label (shown when a filter matches nothing)
+        self.empty_lbl = label("No stacks match your search.", 9, QFont.Normal, TEXT_DIM)
+        self.empty_lbl.setAlignment(Qt.AlignHCenter)
+        self.empty_lbl.setVisible(False)
+        root.addWidget(self.empty_lbl, 0, Qt.AlignHCenter)
+
+        self._rebuild()
+
+    # ---------- filtering ----------
+    def set_filter(self, text):
+        self._filter = (text or "").strip().lower()
+        self._rebuild()
+
+    def _matches(self, item):
+        if not self._filter:
+            return True
+        f = self._filter
+        if f in item.name.lower():
+            return True
+        if f in item.model.lower():
+            return True
+        if any(f in fn.lower() for fn in item.files):
+            return True
+        if f in item.status.lower():
+            return True
+        return False
+
+    # ---------- rebuild the visible list from the model ----------
+    def _rebuild(self):
+        # clear existing card widgets (keep the trailing stretch)
+        while self.list_lay.count():
+            it = self.list_lay.takeAt(0)
+            w = it.widget()
+            if w is not None:
+                w.deleteLater()
+
+        visible = [s for s in self._stacks if self._matches(s)]
+        for s in visible:
+            card = StackCard(s)
+            card.deleteRequested.connect(self._on_delete)
+            card.moveRequested.connect(self._on_move)
+            self.list_lay.addWidget(card)
+        self.list_lay.addStretch(1)
+
+        self.empty_lbl.setVisible(len(visible) == 0 and bool(self._filter))
+        total = len(self._stacks)
+        shown = len(visible)
+        if self._filter:
+            self.count_lbl.setText(f"{shown} of {total} shown")
+        else:
+            self.count_lbl.setText(f"{total} stacks")
+
+    # ---------- delete ----------
+    def _on_delete(self, card):
+        if card.item in self._stacks:
+            self._stacks.remove(card.item)
+        self._rebuild()
+
+    # ---------- reorder (waiting-only) ----------
+    def _on_move(self, card, direction):
+        item = card.item
+        if item.status != "waiting":
+            return
+        idx = self._stacks.index(item)
+        target = idx + direction
+        # find the nearest swap target that is ALSO a waiting stack, so waiting
+        # items reorder among themselves without disturbing locked ones
+        while 0 <= target < len(self._stacks):
+            if self._stacks[target].status == "waiting":
+                self._stacks[idx], self._stacks[target] = self._stacks[target], self._stacks[idx]
+                self._rebuild()
+                return
+            target += direction
+
+    # ---------- add ----------
+    def _next_auto_name(self):
+        self._auto_seq += 1
+        return f"stack_order_n{self._auto_seq:03d}"
+
+    def open_add_dialog(self):
+        dlg = AddStackDialog(self._next_auto_name(), AVAILABLE_MODELS, self)
+        if dlg.exec():
+            item = dlg.result_item()
+            if item is not None:
+                self._stacks.append(item)
+                self._rebuild()
+        else:
+            # rolled back: reclaim the auto name we consumed
+            self._auto_seq -= 1
+
+
+# =========================================================
+# ADD STACK DIALOG - the "new window" opened by + Add
+# =========================================================
+class FileRow(QWidget):
+    """A locked (read-only) text box showing one file path, with an X to
+    remove it. Used in the Add dialog's file list."""
+    removeRequested = Signal(object)
+
+    def __init__(self, filename, parent=None):
+        super().__init__(parent)
+        self._name = filename
+        self.setFixedHeight(28)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(6)
+
+        box = QLineEdit(filename)
+        box.setReadOnly(True)                       # locked text box
+        box.setCursorPosition(0)
+        box.setFont(ui_font(9))
+        box.setStyleSheet(f"""
+            QLineEdit {{
+                background: rgba(245,249,252,255);
+                border: 1px solid {INPUT_BORDER.name()};
+                border-top-color: {INPUT_BORDER_TOP.name()};
+                border-radius: 3px;
+                padding-left: 8px; color: {INPUT_TEXT.name()};
+            }}
+        """)
+        lay.addWidget(box, 1)
+
+        x = CloseX(18)
+        x.clicked.connect(lambda: self.removeRequested.emit(self))
+        lay.addWidget(x, 0, Qt.AlignVCenter)
+
+    def filename(self):
+        return self._name
+
+
+class _DropZone(QFrame):
+    """A dashed drop area that accepts OS file drag-and-drop and also has a
+    Browse button. The dashed border marches (animates) and a download arrow
+    gently bounces, so it clearly reads as a drop target. Emits filesDropped."""
+    filesDropped = Signal(list)
+    browseRequested = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setAcceptDrops(True)
+        self._hover = False
+        self._dash_offset = 0.0
+        self._bounce = 0.0          # 0..1 phase for the arrow bounce
+        self._flash = 0.0           # brief flash after a successful drop
+        self.setFixedHeight(96)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(10, 30, 10, 8)   # top room for the arrow icon
+        lay.setSpacing(3)
+        self._hint = label("Drag & drop files here", 9, QFont.DemiBold, TEXT_BODY)
+        lay.addWidget(self._hint, 0, Qt.AlignHCenter)
+        lay.addWidget(label("or", 8, QFont.Normal, TEXT_DIM), 0, Qt.AlignHCenter)
+        self.browse = LoginButton("Browse files")
+        self.browse.setFixedHeight(26)
+        self.browse.setMinimumWidth(120)
+        self.browse.clicked.connect(lambda: self.browseRequested.emit())
+        row = QHBoxLayout()
+        row.addStretch(1); row.addWidget(self.browse, 0); row.addStretch(1)
+        lay.addLayout(row)
+
+        # continuous animation timer (marching ants + gentle bounce)
+        self._t = QTimer(self)
+        self._t.timeout.connect(self._tick)
+        self._t.start(33)
+
+    def _tick(self):
+        import math
+        self._dash_offset = (self._dash_offset + (1.6 if self._hover else 0.7)) % 1000
+        self._bounce = (self._bounce + (0.06 if self._hover else 0.03)) % 1.0
+        if self._flash > 0:
+            self._flash = max(0.0, self._flash - 0.04)
+        self.update()
+
+    def dragEnterEvent(self, e):
+        if e.mimeData().hasUrls():
+            self._hover = True
+            self._hint.setText("Release to add files")
+            self.update()
+            e.acceptProposedAction()
+
+    def dragLeaveEvent(self, _):
+        self._hover = False
+        self._hint.setText("Drag & drop files here")
+        self.update()
+
+    def dropEvent(self, e):
+        self._hover = False
+        self._flash = 1.0           # trigger the success flash
+        self._hint.setText("Drag & drop files here")
+        self.update()
+        paths = []
+        for url in e.mimeData().urls():
+            if url.isLocalFile():
+                paths.append(url.toLocalFile())
+        if paths:
+            self.filesDropped.emit(paths)
+        e.acceptProposedAction()
+
+    def paintEvent(self, _):
+        import math
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(self.rect()).adjusted(1.5, 1.5, -1.5, -1.5)
+        path = QPainterPath()
+        path.addRoundedRect(r, 6, 6)
+
+        # background: brighter on hover, brief green-tinted flash after drop
+        if self._hover:
+            bg = QColor(224, 240, 253, 255)
+        elif self._flash > 0:
+            bg = mix(QColor(240, 246, 251), QColor(220, 244, 224), self._flash)
+        else:
+            bg = QColor(240, 246, 251, 255)
+        p.fillPath(path, bg)
+
+        # marching-ants dashed border
+        base = QColor("#3a8fd6") if self._hover else QColor(120, 165, 205)
+        if self._flash > 0 and not self._hover:
+            base = mix(base, QColor("#4fa023"), self._flash)
+        pen = QPen(base, 1.8 if self._hover else 1.4)
+        pen.setStyle(Qt.CustomDashLine)
+        pen.setDashPattern([5, 4])
+        pen.setDashOffset(self._dash_offset)
+        p.setPen(pen)
+        p.drawPath(path)
+
+        # bouncing download arrow near the top-center
+        cx = r.center().x()
+        top_y = r.top() + 20
+        bounce_px = -3.0 * math.sin(self._bounce * 2 * math.pi)
+        if self._hover:
+            bounce_px = -5.0 * abs(math.sin(self._bounce * 2 * math.pi))
+        ay = top_y + bounce_px
+        arrow_col = QColor("#2f7fc4") if self._hover else QColor("#5f8fbf")
+        if self._flash > 0 and not self._hover:
+            arrow_col = mix(arrow_col, QColor("#3f8f27"), self._flash)
+        p.setPen(QPen(arrow_col, 2.2))
+        # vertical shaft
+        p.drawLine(QPointF(cx, ay - 7), QPointF(cx, ay + 5))
+        # arrow head
+        p.drawLine(QPointF(cx, ay + 6), QPointF(cx - 5, ay + 1))
+        p.drawLine(QPointF(cx, ay + 6), QPointF(cx + 5, ay + 1))
+        # small tray under the arrow
+        p.setPen(QPen(arrow_col, 2.0))
+        p.drawLine(QPointF(cx - 7, ay + 10), QPointF(cx + 7, ay + 10))
+
+
+class AddStackDialog(QDialog):
+    """A framed Aero glass dialog for creating a new stack."""
+
+    def __init__(self, auto_name, models, parent=None):
+        super().__init__(parent)
+        self.setWindowFlags(Qt.FramelessWindowHint | Qt.Dialog)
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setModal(True)
+        self.resize(460, 560)
+        self._files = []           # list of filenames (basename) in order
+        self._file_rows_lay = None
+        self._drag_pos = None
+
+        # ---- outer transparent margin for the glow, inner glass card ----
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(GLOW, GLOW, GLOW, GLOW)
+
+        self._card = QWidget()
+        self._card.setObjectName("dlgcard")
+        outer.addWidget(self._card)
+
+        body = QVBoxLayout(self._card)
+        body.setContentsMargins(0, 0, 0, 0)
+        body.setSpacing(0)
+
+        # title strip (draggable)
+        self._title = QWidget()
+        self._title.setFixedHeight(30)
+        self._title.setStyleSheet("background: transparent;")
+        tl = QHBoxLayout(self._title)
+        tl.setContentsMargins(12, 0, 8, 0)
+        tl.addWidget(label("New Stack", 9, QFont.DemiBold, TITLE_TEXT), 1)
+        close_btn = CaptionButton("close")
+        close_btn.clicked.connect(self.reject)
+        tl.addWidget(close_btn, 0, Qt.AlignVCenter)
+        body.addWidget(self._title)
+
+        # content area
+        content = QWidget()
+        content.setStyleSheet("background: transparent;")
+        c = QVBoxLayout(content)
+        c.setContentsMargins(18, 6, 18, 14)
+        c.setSpacing(10)
+
+        # (1) auto name field
+        c.addWidget(label("STACK NAME", 8, QFont.Bold, TEXT_DIM))
+        self.name_edit = QLineEdit(auto_name)
+        self.name_edit.setFont(ui_font(10))
+        self.name_edit.setFixedHeight(28)
+        self.name_edit.setStyleSheet(f"""
+            QLineEdit {{
+                background: white; border: 1px solid {INPUT_BORDER.name()};
+                border-top-color: {INPUT_BORDER_TOP.name()};
+                border-radius: 3px; padding-left: 8px; color: {INPUT_TEXT.name()};
+            }}
+            QLineEdit:focus {{ border: 1px solid {INPUT_FOCUS.name()}; }}
+        """)
+        c.addWidget(self.name_edit)
+
+        # (2) model dropdown
+        c.addWidget(label("MODEL", 8, QFont.Bold, TEXT_DIM))
+        self.model_combo = QComboBox()
+        self.model_combo.addItems(models)
+        self.model_combo.setFont(ui_font(10))
+        self.model_combo.setFixedHeight(28)
+        self.model_combo.setCursor(Qt.PointingHandCursor)
+        # Force a non-native popup view. On frameless + translucent dialogs the
+        # native popup can misbehave/crash; an explicit QListView is safe.
+        from PySide6.QtWidgets import QListView
+        self.model_combo.setView(QListView())
+        self.model_combo.setMaxVisibleItems(8)
+        self.model_combo.setStyleSheet(f"""
+            QComboBox {{
+                background: qlineargradient(x1:0,y1:0,x2:0,y2:1,
+                    stop:0 #ffffff, stop:1 #eaf2fa);
+                border: 1px solid {INPUT_BORDER.name()};
+                border-radius: 3px; padding-left: 8px; color: {INPUT_TEXT.name()};
+            }}
+            QComboBox:hover {{ border: 1px solid {INPUT_FOCUS.name()}; }}
+            QComboBox::drop-down {{
+                width: 20px; border-left: 1px solid {INPUT_BORDER.name()};
+                background: qlineargradient(x1:0,y1:0,x2:0,y2:1,
+                    stop:0 #eaf5ff, stop:1 #bfe0fb);
+                border-top-right-radius: 3px; border-bottom-right-radius: 3px;
+            }}
+            QComboBox::down-arrow {{
+                image: none;
+                width: 0; height: 0;
+                border-left: 4px solid transparent;
+                border-right: 4px solid transparent;
+                border-top: 5px solid #2f6ba6;
+                margin-right: 6px;
+            }}
+            QComboBox QAbstractItemView {{
+                background: white; border: 1px solid {INPUT_BORDER.name()};
+                selection-background-color: #cfe6fb; selection-color: #14507f;
+                outline: none; padding: 2px;
+            }}
+            QComboBox QAbstractItemView::item {{ min-height: 22px; padding-left: 4px; }}
+        """)
+        c.addWidget(self.model_combo)
+
+        # (3) drop zone + browse
+        c.addWidget(label("FILES", 8, QFont.Bold, TEXT_DIM))
+        self.dropzone = _DropZone()
+        self.dropzone.browseRequested.connect(self._browse)
+        self.dropzone.filesDropped.connect(self._add_paths)
+        c.addWidget(self.dropzone)
+
+        # (4) file list (scrollable) of locked rows with X
+        list_scroll = QScrollArea()
+        list_scroll.setWidgetResizable(True)
+        list_scroll.setFrameShape(QFrame.NoFrame)
+        list_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        list_scroll.setMinimumHeight(120)
+        list_scroll.setStyleSheet("""
+            QScrollArea { background: transparent; border: none; }
+            QScrollBar:vertical { background: rgba(210,225,240,120); width: 10px; border-radius: 5px; }
+            QScrollBar::handle:vertical {
+                background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 #bcd8f0, stop:1 #8fbde6);
+                border-radius: 4px; min-height: 24px;
+            }
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
+        """)
+        rows_holder = QWidget()
+        rows_holder.setStyleSheet("background: transparent;")
+        self._file_rows_lay = QVBoxLayout(rows_holder)
+        self._file_rows_lay.setContentsMargins(0, 0, 6, 0)
+        self._file_rows_lay.setSpacing(5)
+        self._empty_files = label("No files added yet.", 8, QFont.Normal, TEXT_DIM)
+        self._file_rows_lay.addWidget(self._empty_files)
+        self._file_rows_lay.addStretch(1)
+        list_scroll.setWidget(rows_holder)
+        c.addWidget(list_scroll, 1)
+
+        body.addWidget(content, 1)
+
+        # footer buttons
+        footer = QWidget()
+        footer.setStyleSheet("background: transparent;")
+        f = QHBoxLayout(footer)
+        f.setContentsMargins(18, 0, 18, 14)
+        f.addStretch(1)
+        self.create_btn = LoginButton("Create")
+        self.create_btn.setMinimumWidth(110)
+        self.create_btn.clicked.connect(self._on_create)
+        cancel_btn = LoginButton("Cancel")
+        cancel_btn.setMinimumWidth(90)
+        cancel_btn.clicked.connect(self.reject)
+        f.addWidget(cancel_btn, 0)
+        f.addSpacing(8)
+        f.addWidget(self.create_btn, 0)
+        body.addWidget(footer)
+
+        self._result = None
+
+    # ---- file handling ----
+    def _browse(self):
+        paths, _ = QFileDialog.getOpenFileNames(
+            self, "Select files",
+            "", "Data files (*.xml *.csv *.tsv *.json *.txt);;All files (*.*)")
+        if paths:
+            self._add_paths(paths)
+
+    def _add_paths(self, paths):
+        import os
+        for pth in paths:
+            base = os.path.basename(pth) or pth
+            if base not in self._files:
+                self._files.append(base)
+        self._refresh_rows()
+
+    def _remove_row(self, row):
+        name = row.filename()
+        if name in self._files:
+            self._files.remove(name)
+        self._refresh_rows()
+
+    def _refresh_rows(self):
+        # clear rows
+        while self._file_rows_lay.count():
+            it = self._file_rows_lay.takeAt(0)
+            w = it.widget()
+            if w is not None:
+                w.deleteLater()
+        if not self._files:
+            self._empty_files = label("No files added yet.", 8, QFont.Normal, TEXT_DIM)
+            self._file_rows_lay.addWidget(self._empty_files)
+        else:
+            for name in self._files:
+                row = FileRow(name)
+                row.removeRequested.connect(self._remove_row)
+                self._file_rows_lay.addWidget(row)
+        self._file_rows_lay.addStretch(1)
+
+    # ---- create / result ----
+    def _on_create(self):
+        try:
+            import datetime
+            name = self.name_edit.text().strip() or "stack_order"
+            model = self.model_combo.currentText() if self.model_combo.count() else ""
+            created = datetime.datetime.now().strftime("%Y-%m-%d  %H:%M")
+            self._result = StackItem(name, created, "waiting", model, list(self._files))
+        except Exception as exc:
+            # never let a field error crash the app; fall back to a safe item
+            print("AddStackDialog create error:", exc)
+            self._result = StackItem("stack_order", "", "waiting", "", list(self._files))
+        self.accept()
+
+    def result_item(self):
+        return self._result
+
+    # ---- draggable title + glass frame paint ----
+    def mousePressEvent(self, e):
+        if e.button() == Qt.LeftButton and e.position().y() <= GLOW + 30:
+            self._drag_pos = e.globalPosition().toPoint() - self.frameGeometry().topLeft()
+        else:
+            self._drag_pos = None
+
+    def mouseMoveEvent(self, e):
+        if self._drag_pos is not None and e.buttons() & Qt.LeftButton:
+            self.move(e.globalPosition().toPoint() - self._drag_pos)
+
+    def mouseReleaseEvent(self, _):
+        self._drag_pos = None
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        full = QRectF(self.rect())
+        # soft glow
+        for i in range(GLOW):
+            a = int(34 * (1 - i / GLOW))
+            gr = full.adjusted(i + 0.5, i + 0.5, -(i + 0.5), -(i + 0.5))
+            gp = QPainterPath(); gp.addRoundedRect(gr, RADIUS + 1, RADIUS + 1)
+            p.setPen(QPen(QColor(70, 100, 134, a), 1))
+            p.drawPath(gp)
+        rect = full.adjusted(GLOW + 0.5, GLOW + 0.5, -(GLOW + 0.5), -(GLOW + 0.5))
+        outer = QPainterPath(); outer.addRoundedRect(rect, RADIUS, RADIUS)
+        # glass frame
+        glass = QLinearGradient(rect.topLeft(), rect.bottomLeft())
+        glass.setColorAt(0.0, FRAME_TOP)
+        glass.setColorAt(0.10, FRAME_MID)
+        glass.setColorAt(1.0, FRAME_LOW)
+        p.fillPath(outer, glass)
+        # title sweep
+        p.save(); p.setClipPath(outer)
+        cap = QRectF(rect.left(), rect.top(), rect.width(), 32)
+        cg = QLinearGradient(cap.topLeft(), cap.bottomLeft())
+        cg.setColorAt(0.0, QColor(255, 255, 255, 150))
+        cg.setColorAt(1.0, QColor(255, 255, 255, 10))
+        p.fillRect(cap, cg)
+        p.setPen(QPen(QColor(255, 255, 255, 210), 1))
+        p.drawLine(QPointF(rect.left() + RADIUS, rect.top() + 1),
+                   QPointF(rect.right() - RADIUS, rect.top() + 1))
+        p.restore()
+        # inner white content area
+        inner_rect = QRectF(rect.left() + BORDER, rect.top() + 30,
+                            rect.width() - 2 * BORDER, rect.height() - 30 - BORDER)
+        inner = QPainterPath(); inner.addRoundedRect(inner_rect, 4, 4)
+        p.fillPath(inner, QColor(247, 250, 252, 255))
+        p.setPen(QPen(FRAME_INNER_DARK, 1)); p.drawPath(inner)
+        p.setPen(QPen(FRAME_INNER_HI, 1))
+        hp = QPainterPath(); hp.addRoundedRect(inner_rect.adjusted(1, 1, -1, -1), 4, 4)
+        p.drawPath(hp)
+        # outer edge
+        p.setPen(QPen(FRAME_OUTER_LINE, 1.4)); p.drawPath(outer)
 
 
 # =========================================================
@@ -1609,7 +2252,9 @@ class PipelineAero(QWidget):
         search_row = QHBoxLayout()
         search_row.setSpacing(8)
         self.search = login_input("Search", 27)
+        self.search.textChanged.connect(self._on_search)
         search_btn = RoundArrowButton("\u2192", 29)
+        search_btn.clicked.connect(lambda: self._on_search(self.search.text()))
         search_row.addWidget(self.search, 1)
         search_row.addWidget(search_btn, 0, Qt.AlignVCenter)
         lay.addLayout(search_row)
@@ -1655,11 +2300,13 @@ class PipelineAero(QWidget):
         outer.addWidget(header)
 
         self.stack = QStackedWidget()
+        self.pipeline_page = None
         for spec in PAGES:
             if spec.key == "ui_dash":
                 self.stack.addWidget(self._wrap_page(DashboardPage()))
             elif spec.key == "pipeline":
-                self.stack.addWidget(self._wrap_page(StackListPage(SAMPLE_STACKS)))
+                self.pipeline_page = StackListPage(SAMPLE_STACKS)
+                self.stack.addWidget(self._wrap_page(self.pipeline_page))
             else:
                 self.stack.addWidget(self._blank_page())
         outer.addWidget(self.stack, 1)
@@ -1705,6 +2352,16 @@ class PipelineAero(QWidget):
         self.fade_anim.setStartValue(0.0)
         self.fade_anim.setEndValue(1.0)
         self.fade_anim.start()
+
+    def _on_search(self, text):
+        """Sidebar search filters the Pipeline stack list. Typing jumps to the
+        Pipeline page so results are visible."""
+        if self.pipeline_page is not None:
+            self.pipeline_page.set_filter(text)
+        if text.strip():
+            pipeline_index = next((i for i, s in enumerate(PAGES) if s.key == "pipeline"), None)
+            if pipeline_index is not None and self.stack.currentIndex() != pipeline_index:
+                self.select_page(pipeline_index)
 
     def toggle_max(self):
         self.showNormal() if self.isMaximized() else self.showMaximized()
