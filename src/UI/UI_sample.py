@@ -13,14 +13,16 @@ Requires: pip install PySide6
 import sys
 from dataclasses import dataclass
 
-from PySide6.QtCore import Qt, Signal, Property, QEasingCurve, QPropertyAnimation, QRectF, QPointF
+from PySide6.QtCore import (
+    Qt, Signal, Property, QEasingCurve, QPropertyAnimation, QRectF, QPointF, QTimer
+)
 from PySide6.QtGui import (
     QColor, QPainter, QPainterPath, QPen, QFont, QFontDatabase,
     QLinearGradient, QRadialGradient
 )
 from PySide6.QtWidgets import (
     QApplication, QWidget, QFrame, QLabel, QVBoxLayout, QHBoxLayout,
-    QStackedWidget, QLineEdit, QGraphicsOpacityEffect
+    QStackedWidget, QLineEdit, QGraphicsOpacityEffect, QScrollArea, QSizePolicy
 )
 
 
@@ -93,6 +95,29 @@ class PageSpec:
     title: str
     subtitle: str
     search_hint: str
+
+
+@dataclass(frozen=True)
+class StackItem:
+    name: str
+    created: str          # "2026-06-30  14:22"
+    status: str           # waiting | paused | running | done | failed
+    model: str
+    files: tuple          # tuple of file names
+
+
+SAMPLE_STACKS = [
+    StackItem("Invoices Q2 Extract", "2026-06-30  14:22", "running",
+              "invoice_columns_v3", ("apr_invoices.xml", "may_invoices.xml", "jun_invoices.xml")),
+    StackItem("Customer Merge Nightly", "2026-06-29  02:00", "done",
+              "customer_master_v2", ("crm_dump.csv", "legacy_accounts.csv")),
+    StackItem("Shipping Manifest Parse", "2026-06-28  09:15", "failed",
+              "manifest_delims_v1", ("manifest_0628.xml",)),
+    StackItem("Tax Codes Reload", "2026-06-27  17:40", "paused",
+              "tax_lookup_v5", ("tax_codes_2026.csv", "regions.csv", "overrides.csv")),
+    StackItem("Product Catalog Sync", "2026-06-27  11:05", "waiting",
+              "catalog_pattern_v4", ("catalog_full.xml", "prices.csv")),
+]
 
 
 PAGES = [
@@ -623,6 +648,836 @@ class TitleRow(QWidget):
 
 
 # =========================================================
+# CONTENT WIDGETS - shared little glass card
+# =========================================================
+class MiniCard(QFrame):
+    """A small inset white/glass card used to group dashboard widgets."""
+
+    def __init__(self, radius=5, parent=None):
+        super().__init__(parent)
+        self.radius = radius
+        self.setAttribute(Qt.WA_TranslucentBackground)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        path = QPainterPath()
+        path.addRoundedRect(r, self.radius, self.radius)
+        grad = QLinearGradient(r.topLeft(), r.bottomLeft())
+        grad.setColorAt(0.0, QColor(255, 255, 255, 245))
+        grad.setColorAt(1.0, QColor(238, 245, 251, 240))
+        p.fillPath(path, grad)
+        gloss = QRectF(r.left() + 1.5, r.top() + 1.5, r.width() - 3, r.height() * 0.42)
+        gp = QPainterPath()
+        gp.addRoundedRect(gloss, max(1.0, self.radius - 1.5), max(1.0, self.radius - 1.5))
+        p.fillPath(gp, QColor(255, 255, 255, 90))
+        p.setPen(QPen(QColor(180, 205, 228, 220), 1))
+        p.drawPath(path)
+
+
+def caption_label(text):
+    """Small grey-blue caption used as a mini widget title."""
+    return label(text, 8, QFont.Bold, TEXT_DIM)
+
+
+# =========================================================
+# WIN7-STYLE DONUT SPINNER
+# =========================================================
+class DonutSpinner(QWidget):
+    """A chunky glossy glass ring (teal Aero torus) with a bright specular
+    highlight and a rotating light arc sweeping around it - reads as a big
+    Win7 'working' indicator."""
+
+    def __init__(self, diameter=54, parent=None):
+        super().__init__(parent)
+        self.setMinimumSize(diameter, diameter)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self._angle = 0.0
+        self._timer = QTimer(self)
+        self._timer.timeout.connect(self._tick)
+        self._timer.start(28)
+
+    def _tick(self):
+        self._angle = (self._angle + 4.0) % 360.0
+        self.update()
+
+    def paintEvent(self, _):
+        import math
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        side = min(self.width(), self.height())
+        cx, cy = self.width() / 2, self.height() / 2
+        outer_r = side * 0.42
+        thickness = outer_r * 0.42          # chunky rim
+        inner_r = outer_r - thickness
+        mid_r = (outer_r + inner_r) / 2
+
+        # --- soft drop shadow under the ring ---
+        shadow = QRadialGradient(QPointF(cx, cy + outer_r * 0.10), outer_r * 1.15)
+        shadow.setColorAt(0.72, QColor(0, 0, 0, 0))
+        shadow.setColorAt(0.90, QColor(20, 60, 70, 55))
+        shadow.setColorAt(1.0, QColor(20, 60, 70, 0))
+        p.setPen(Qt.NoPen)
+        p.setBrush(shadow)
+        p.drawEllipse(QPointF(cx, cy), outer_r * 1.12, outer_r * 1.12)
+
+        # --- the glass rim: draw a thick ring via a radial gradient band ---
+        # base body gradient (teal, darker at the outer edge, lighter mid)
+        body = QRadialGradient(QPointF(cx, cy), outer_r)
+        body.setColorAt(inner_r / outer_r - 0.02, QColor(255, 255, 255, 0))
+        body.setColorAt(inner_r / outer_r + 0.02, QColor(214, 240, 242))
+        body.setColorAt(mid_r / outer_r, QColor(150, 210, 214))
+        body.setColorAt(0.93, QColor(70, 165, 172))
+        body.setColorAt(1.0, QColor(38, 120, 130))
+        ring = QPainterPath()
+        ring.addEllipse(QPointF(cx, cy), outer_r, outer_r)
+        hole = QPainterPath()
+        hole.addEllipse(QPointF(cx, cy), inner_r, inner_r)
+        ring = ring.subtracted(hole)
+        p.setBrush(body)
+        p.setPen(Qt.NoPen)
+        p.drawPath(ring)
+
+        # --- vertical glaze: bright top half, saturated bottom rim ---
+        glaze = QLinearGradient(QPointF(cx, cy - outer_r), QPointF(cx, cy + outer_r))
+        glaze.setColorAt(0.0, QColor(255, 255, 255, 150))
+        glaze.setColorAt(0.34, QColor(255, 255, 255, 30))
+        glaze.setColorAt(0.52, QColor(80, 190, 200, 20))
+        glaze.setColorAt(0.80, QColor(30, 175, 185, 120))
+        glaze.setColorAt(1.0, QColor(20, 150, 165, 170))
+        p.setBrush(glaze)
+        p.drawPath(ring)
+
+        # --- outer + inner edge lines for a crisp beveled look ---
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(QColor(28, 105, 115, 220), max(1.0, thickness * 0.06)))
+        p.drawEllipse(QPointF(cx, cy), outer_r, outer_r)
+        p.setPen(QPen(QColor(60, 140, 150, 200), max(1.0, thickness * 0.05)))
+        p.drawEllipse(QPointF(cx, cy), inner_r, inner_r)
+        # bright inner highlight ring just inside the top of the hole
+        p.setPen(QPen(QColor(255, 255, 255, 150), max(1.0, thickness * 0.05)))
+        p.drawArc(QRectF(cx - inner_r - 1, cy - inner_r - 1,
+                         2 * (inner_r + 1), 2 * (inner_r + 1)), 40 * 16, 150 * 16)
+
+        # --- specular hotspot on the upper-left rim ---
+        spec = QRadialGradient(QPointF(cx - mid_r * 0.5, cy - mid_r * 0.62), thickness * 1.6)
+        spec.setColorAt(0.0, QColor(255, 255, 255, 220))
+        spec.setColorAt(1.0, QColor(255, 255, 255, 0))
+        p.save()
+        p.setClipPath(ring)
+        p.setPen(Qt.NoPen)
+        p.setBrush(spec)
+        p.drawPath(ring)
+        p.restore()
+
+        # --- rotating bright arc sweeping around the ring (the "spinner") ---
+        p.save()
+        p.setClipPath(ring)
+        sweep = QRectF(cx - mid_r, cy - mid_r, 2 * mid_r, 2 * mid_r)
+        pen = QPen(QColor(255, 255, 255, 200), thickness * 0.55)
+        pen.setCapStyle(Qt.RoundCap)
+        p.setPen(pen)
+        # a short bright segment
+        p.drawArc(sweep, int(-self._angle * 16), int(52 * 16))
+        # a fainter trailing segment
+        pen2 = QPen(QColor(220, 250, 252, 90), thickness * 0.5)
+        pen2.setCapStyle(Qt.RoundCap)
+        p.setPen(pen2)
+        p.drawArc(sweep, int((-self._angle - 46) * 16), int(40 * 16))
+        p.restore()
+
+
+# =========================================================
+# HORIZONTAL AERO PROGRESS BAR (glossy green / blue / red)
+# =========================================================
+class AeroProgressBar(QWidget):
+    def __init__(self, value=0.0, color="blue", height=16, parent=None):
+        super().__init__(parent)
+        self._value = max(0.0, min(1.0, value))
+        self.color = color
+        self.setFixedHeight(height)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+
+    def setValue(self, v):
+        self._value = max(0.0, min(1.0, v))
+        self.update()
+
+    def value(self):
+        return self._value
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        rad = r.height() / 2
+        track = QPainterPath()
+        track.addRoundedRect(r, rad, rad)
+        tg = QLinearGradient(r.topLeft(), r.bottomLeft())
+        tg.setColorAt(0.0, QColor(214, 224, 234))
+        tg.setColorAt(0.5, QColor(232, 240, 248))
+        tg.setColorAt(1.0, QColor(244, 249, 253))
+        p.fillPath(track, tg)
+        p.setPen(QPen(QColor(170, 190, 210), 1))
+        p.drawPath(track)
+
+        if self._value > 0.001:
+            fw = max(r.height(), r.width() * self._value)
+            fr = QRectF(r.left(), r.top(), fw, r.height())
+            fill = QPainterPath()
+            fill.addRoundedRect(fr, rad, rad)
+            if self.color == "green":
+                c_top, c_mid, c_bot = QColor("#c7f0a8"), QColor("#7fce4e"), QColor("#4fa023")
+                edge = QColor("#3d8a1c")
+            elif self.color == "red":
+                c_top, c_mid, c_bot = QColor("#f6c6bd"), QColor("#e8806f"), QColor("#c24634")
+                edge = QColor("#a63626")
+            else:
+                c_top, c_mid, c_bot = QColor("#cfeaff"), QColor("#6db4ec"), QColor("#2f7fc4")
+                edge = QColor("#2360a0")
+            fg = QLinearGradient(fr.topLeft(), fr.bottomLeft())
+            fg.setColorAt(0.0, c_top)
+            fg.setColorAt(0.49, c_mid)
+            fg.setColorAt(0.50, mix(c_mid, c_bot, 0.4))
+            fg.setColorAt(1.0, c_bot)
+            p.fillPath(fill, fg)
+            hi = QRectF(fr.left() + 1.5, fr.top() + 1, fr.width() - 3, fr.height() * 0.42)
+            hp = QPainterPath()
+            hp.addRoundedRect(hi, rad, rad)
+            p.fillPath(hp, QColor(255, 255, 255, 110))
+            p.setPen(QPen(edge, 1))
+            p.drawPath(fill)
+
+
+# =========================================================
+# SYSTEM USAGE METER ROW (label + small bar + percent)
+# =========================================================
+class UsageRow(QWidget):
+    def __init__(self, name, value, color="blue", parent=None):
+        super().__init__(parent)
+        self._value = value
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(8)
+        tag = label(name, 8, QFont.DemiBold, TEXT_BODY)
+        tag.setFixedWidth(30)
+        self.bar = AeroProgressBar(value, color, height=13)
+        self.pct = label(f"{int(value * 100)}%", 8, QFont.Normal, TEXT_SOFT)
+        self.pct.setFixedWidth(30)
+        self.pct.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        lay.addWidget(tag)
+        lay.addWidget(self.bar, 1)
+        lay.addWidget(self.pct)
+
+    def setValue(self, v):
+        self._value = v
+        self.bar.setValue(v)
+        self.pct.setText(f"{int(v * 100)}%")
+
+
+# =========================================================
+# WIN7-STYLE LINE USAGE CHART (scrolling history graph)
+# =========================================================
+class UsageChart(QWidget):
+    """A small scrolling line chart with a gridded, glossy glass background and
+    a gradient fill under the line - Win7 Resource-Monitor flavor."""
+
+    def __init__(self, color=QColor("#3a8fd6"), points=60, parent=None):
+        super().__init__(parent)
+        self._color = color
+        self._n = points
+        self._data = [0.2] * points
+        self.setMinimumHeight(46)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self._timer = QTimer(self)
+        self._timer.timeout.connect(self._tick)
+        self._timer.start(700)
+
+    def push(self, v):
+        v = max(0.0, min(1.0, v))
+        self._data.append(v)
+        if len(self._data) > self._n:
+            self._data.pop(0)
+        self.update()
+
+    def _tick(self):
+        import random
+        last = self._data[-1]
+        nxt = max(0.05, min(0.97, last + random.uniform(-0.16, 0.16)))
+        self.push(nxt)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        path_bg = QPainterPath()
+        path_bg.addRoundedRect(r, 4, 4)
+
+        # inset dark-ish glass plot background (like Win7 perf graphs)
+        bg = QLinearGradient(r.topLeft(), r.bottomLeft())
+        bg.setColorAt(0.0, QColor(226, 236, 245))
+        bg.setColorAt(1.0, QColor(240, 246, 251))
+        p.fillPath(path_bg, bg)
+
+        p.save()
+        p.setClipPath(path_bg)
+
+        # grid lines
+        grid = QColor(150, 178, 205, 90)
+        p.setPen(QPen(grid, 1))
+        rows = 4
+        for i in range(1, rows):
+            y = r.top() + r.height() * i / rows
+            p.drawLine(QPointF(r.left(), y), QPointF(r.right(), y))
+        cols = 6
+        for i in range(1, cols):
+            x = r.left() + r.width() * i / cols
+            p.drawLine(QPointF(x, r.top()), QPointF(x, r.bottom()))
+
+        # build the line polyline across the width
+        n = len(self._data)
+        if n >= 2:
+            def pt(i):
+                x = r.left() + r.width() * i / (n - 1)
+                y = r.bottom() - (r.height() - 3) * self._data[i] - 1.5
+                return QPointF(x, y)
+
+            line = QPainterPath()
+            line.moveTo(pt(0))
+            for i in range(1, n):
+                line.lineTo(pt(i))
+
+            # gradient fill under the curve
+            fill = QPainterPath(line)
+            fill.lineTo(r.right(), r.bottom())
+            fill.lineTo(r.left(), r.bottom())
+            fill.closeSubpath()
+            fg = QLinearGradient(r.topLeft(), r.bottomLeft())
+            c = self._color
+            fg.setColorAt(0.0, QColor(c.red(), c.green(), c.blue(), 150))
+            fg.setColorAt(1.0, QColor(c.red(), c.green(), c.blue(), 25))
+            p.fillPath(fill, fg)
+
+            # the line itself, with a subtle glow
+            p.setPen(QPen(QColor(c.red(), c.green(), c.blue(), 90), 3))
+            p.drawPath(line)
+            p.setPen(QPen(c, 1.4))
+            p.drawPath(line)
+
+        p.restore()
+
+        # frame + top gloss
+        p.setPen(QPen(QColor(150, 178, 205, 210), 1))
+        p.drawPath(path_bg)
+        gloss = QRectF(r.left() + 1.5, r.top() + 1.5, r.width() - 3, r.height() * 0.30)
+        gp = QPainterPath(); gp.addRoundedRect(gloss, 3, 3)
+        p.fillPath(gp, QColor(255, 255, 255, 70))
+
+
+# =========================================================
+# STATUS INDICATORS
+# =========================================================
+_STATUS_COLORS = {
+    "waiting": (QColor("#9aa7b4"), "Waiting"),
+    "paused":  (QColor("#e0a53a"), "Paused"),
+    "running": (QColor("#3a8fd6"), "Running"),
+    "done":    (QColor("#4fa023"), "Done"),
+    "failed":  (QColor("#cf3b2a"), "Failed"),
+}
+
+
+class _StatusDot(QWidget):
+    def __init__(self, status, parent=None):
+        super().__init__(parent)
+        self.status = status
+        self.setFixedSize(11, 11)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        base = _STATUS_COLORS.get(self.status, (QColor("#888"), ""))[0]
+        r = QRectF(0.5, 0.5, 10, 10)
+        g = QRadialGradient(QPointF(4, 3.5), 8)
+        g.setColorAt(0.0, mix(base, QColor("#ffffff"), 0.55))
+        g.setColorAt(1.0, base)
+        p.setBrush(g)
+        p.setPen(QPen(mix(base, QColor("#000000"), 0.25), 1))
+        p.drawEllipse(r)
+
+
+class StatusPill(QWidget):
+    """A rounded status badge with a glossy dot + label."""
+
+    def __init__(self, status, parent=None):
+        super().__init__(parent)
+        self.status = status
+        col, text = _STATUS_COLORS.get(status, (QColor("#888"), status.title()))
+        self._text = text
+        self._col = col
+        self.setFixedHeight(20)
+        fm_w = self.fontMetrics().horizontalAdvance(text)
+        self.setFixedWidth(fm_w + 34)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        rad = r.height() / 2
+        path = QPainterPath()
+        path.addRoundedRect(r, rad, rad)
+        tint = mix(self._col, QColor("#ffffff"), 0.80)
+        g = QLinearGradient(r.topLeft(), r.bottomLeft())
+        g.setColorAt(0.0, mix(tint, QColor("#ffffff"), 0.4))
+        g.setColorAt(1.0, tint)
+        p.fillPath(path, g)
+        p.setPen(QPen(mix(self._col, QColor("#ffffff"), 0.35), 1))
+        p.drawPath(path)
+        dot = mix(self._col, QColor("#ffffff"), 0.1)
+        dg = QRadialGradient(QPointF(r.left() + 10, r.center().y() - 1), 7)
+        dg.setColorAt(0.0, mix(dot, QColor("#ffffff"), 0.5))
+        dg.setColorAt(1.0, dot)
+        p.setBrush(dg)
+        p.setPen(QPen(mix(self._col, QColor("#000000"), 0.2), 1))
+        p.drawEllipse(QPointF(r.left() + 10, r.center().y()), 4.2, 4.2)
+        p.setPen(mix(self._col, QColor("#000000"), 0.35))
+        p.setFont(ui_font(8, QFont.DemiBold))
+        p.drawText(r.adjusted(20, 0, -6, 0), Qt.AlignVCenter | Qt.AlignLeft, self._text)
+
+
+# =========================================================
+# DASHBOARD PAGE (Screen 1: UI Dash Control)
+# =========================================================
+class DashboardPage(QWidget):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setStyleSheet("background: transparent;")
+        root = QVBoxLayout(self)
+        root.setContentsMargins(16, 16, 16, 16)
+        root.setSpacing(12)
+
+        # ============ TOP ROW (35% tall): Stack Process | Current Stack ============
+        top = QHBoxLayout()
+        top.setSpacing(12)
+
+        # (1) Stack process card - all statuses
+        proc_card = MiniCard()
+        pc = QVBoxLayout(proc_card)
+        pc.setContentsMargins(14, 11, 14, 11)
+        pc.setSpacing(5)
+        pc.addWidget(caption_label("STACK PROCESS"))
+        head_row = QHBoxLayout()
+        self.proc_count = label("3 of 12", 17, QFont.Bold, TEXT_TITLE)
+        head_row.addWidget(self.proc_count, 0, Qt.AlignVCenter)
+        head_row.addStretch(1)
+        head_row.addWidget(label("running", 8, QFont.Normal, TEXT_DIM), 0, Qt.AlignBottom)
+        pc.addLayout(head_row)
+
+        # a 2-column grid of status counts (dot + count + label)
+        grid = QHBoxLayout()
+        grid.setSpacing(18)
+        col_a = QVBoxLayout(); col_a.setSpacing(4)
+        col_b = QVBoxLayout(); col_b.setSpacing(4)
+        self._status_counts = {}
+        counts = [("done", 8), ("running", 3), ("failed", 1),
+                  ("paused", 0), ("waiting", 5)]
+        for i, (st, n) in enumerate(counts):
+            row = self._status_count_row(st, n)
+            (col_a if i % 2 == 0 else col_b).addLayout(row)
+        col_a.addStretch(1); col_b.addStretch(1)
+        grid.addLayout(col_a, 1)
+        grid.addLayout(col_b, 1)
+        pc.addLayout(grid, 1)
+        top.addWidget(proc_card, 1)
+
+        # (2) Current stack card with load bar
+        cur_card = MiniCard()
+        cc = QVBoxLayout(cur_card)
+        cc.setContentsMargins(14, 11, 14, 12)
+        cc.setSpacing(5)
+        cc.addWidget(caption_label("CURRENT STACK"))
+        cc.addWidget(label("Invoices Q2 Extract", 13, QFont.DemiBold, TEXT_TITLE))
+        cc.addWidget(label("Stage 3 of 5 - parsing rows", 9, QFont.Normal, TEXT_SOFT))
+        cc.addStretch(1)
+        self.cur_bar = AeroProgressBar(0.62, "green", height=18)
+        cc.addWidget(self.cur_bar)
+        self.cur_caption = label("62%  -  approx. 40s remaining", 8, QFont.Normal, TEXT_SOFT)
+        cc.addWidget(self.cur_caption)
+        top.addWidget(cur_card, 1)
+
+        root.addLayout(top, 35)   # 35% of the vertical space
+
+        # ============ BOTTOM ROW (65% tall): Donut | System Usage ============
+        bottom = QHBoxLayout()
+        bottom.setSpacing(12)
+
+        # (3) Big glossy glass donut card
+        donut_card = MiniCard()
+        dc = QVBoxLayout(donut_card)
+        dc.setContentsMargins(14, 11, 14, 12)
+        dc.setSpacing(4)
+        dc.addWidget(caption_label("WORKING"), 0, Qt.AlignLeft)
+        self.donut = DonutSpinner(120)
+        dc.addWidget(self.donut, 1)
+        dc.addWidget(label("Processing stack 3 of 12...", 9, QFont.Normal, TEXT_SOFT),
+                     0, Qt.AlignHCenter)
+        bottom.addWidget(donut_card, 1)
+
+        # (4) System usage card WITH line chart
+        sys_card = MiniCard()
+        sc = QVBoxLayout(sys_card)
+        sc.setContentsMargins(14, 11, 14, 12)
+        sc.setSpacing(6)
+        sc.addWidget(caption_label("SYSTEM USAGE"))
+        self.u_cpu = UsageRow("CPU", 0.43, "blue")
+        self.u_gpu = UsageRow("GPU", 0.28, "blue")
+        self.u_ram = UsageRow("RAM", 0.66, "green")
+        self.u_hd = UsageRow("HD", 0.81, "red")
+        for w in (self.u_cpu, self.u_gpu, self.u_ram, self.u_hd):
+            sc.addWidget(w)
+        sc.addSpacing(2)
+        chart_head = QHBoxLayout()
+        chart_head.addWidget(caption_label("CPU HISTORY"), 1)
+        chart_head.addWidget(label("100%", 7, QFont.Normal, TEXT_DIM), 0, Qt.AlignRight)
+        sc.addLayout(chart_head)
+        self.chart = UsageChart(QColor("#3a8fd6"))
+        sc.addWidget(self.chart, 1)
+        bottom.addWidget(sys_card, 1)
+
+        root.addLayout(bottom, 65)   # 65% of the vertical space
+
+        self._demo = QTimer(self)
+        self._demo.timeout.connect(self._pulse)
+        self._demo.start(1200)
+
+    def _status_count_row(self, status, n):
+        row = QHBoxLayout()
+        row.setSpacing(6)
+        row.addWidget(_StatusDot(status), 0, Qt.AlignVCenter)
+        cnt = label(str(n), 10, QFont.Bold, TEXT_TITLE)
+        cnt.setFixedWidth(16)
+        row.addWidget(cnt, 0, Qt.AlignVCenter)
+        name = _STATUS_COLORS.get(status, (None, status.title()))[1]
+        row.addWidget(label(name, 8, QFont.Normal, TEXT_BODY), 1, Qt.AlignVCenter)
+        self._status_counts[status] = cnt
+        return row
+
+    def _pulse(self):
+        import random
+        self.u_cpu.setValue(max(0.05, min(0.95, self.u_cpu._value + random.uniform(-0.08, 0.08))))
+        self.u_gpu.setValue(max(0.05, min(0.95, self.u_gpu._value + random.uniform(-0.06, 0.06))))
+        self.u_ram.setValue(max(0.05, min(0.95, self.u_ram._value + random.uniform(-0.03, 0.03))))
+        self.u_hd.setValue(max(0.05, min(0.95, self.u_hd._value + random.uniform(-0.02, 0.02))))
+        # keep the CPU history chart in sync with the CPU meter
+        self.chart.push(self.u_cpu._value)
+        nv = self.cur_bar.value() + 0.03
+        if nv > 1.0:
+            nv = 0.05
+        self.cur_bar.setValue(nv)
+        self.cur_caption.setText(f"{int(nv * 100)}%  -  approx. {max(2, int((1-nv)*65))}s remaining")
+
+
+# =========================================================
+# FILE CHIP + MODEL TAG + ADD BUTTON + EXPANDER
+# =========================================================
+class FileChip(QWidget):
+    def __init__(self, filename, parent=None):
+        super().__init__(parent)
+        self._name = filename
+        self.setFixedHeight(20)
+        w = self.fontMetrics().horizontalAdvance(filename)
+        self.setFixedWidth(w + 26)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        path = QPainterPath()
+        path.addRoundedRect(r, 4, 4)
+        g = QLinearGradient(r.topLeft(), r.bottomLeft())
+        g.setColorAt(0.0, QColor(255, 255, 255, 245))
+        g.setColorAt(1.0, QColor(226, 238, 250, 240))
+        p.fillPath(path, g)
+        p.setPen(QPen(QColor(168, 196, 222, 230), 1))
+        p.drawPath(path)
+        gx, gy = r.left() + 7, r.center().y()
+        p.setPen(QPen(QColor("#5b83a8"), 1))
+        p.setBrush(QColor(255, 255, 255))
+        p.drawRect(QRectF(gx - 3, gy - 5, 6, 10))
+        p.setPen(mix(QColor("#5b83a8"), QColor("#000000"), 0.1))
+        p.setFont(ui_font(8, QFont.Normal))
+        p.drawText(r.adjusted(16, 0, -6, 0), Qt.AlignVCenter | Qt.AlignLeft, self._name)
+
+
+class _ModelTag(QWidget):
+    """A soft rounded tag showing the model name."""
+    def __init__(self, name, parent=None):
+        super().__init__(parent)
+        self._name = name
+        self.setFixedHeight(20)
+        w = self.fontMetrics().horizontalAdvance(name)
+        self.setFixedWidth(w + 26)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        path = QPainterPath()
+        path.addRoundedRect(r, 4, 4)
+        g = QLinearGradient(r.topLeft(), r.bottomLeft())
+        g.setColorAt(0.0, QColor("#eaf4ff"))
+        g.setColorAt(1.0, QColor("#cfe6fb"))
+        p.fillPath(path, g)
+        p.setPen(QPen(QColor("#8fbde6"), 1))
+        p.drawPath(path)
+        gx, gy = r.left() + 8, r.center().y()
+        p.setPen(QPen(QColor("#2f6ba6"), 1))
+        p.setBrush(Qt.NoBrush)
+        p.drawRect(QRectF(gx - 4, gy - 4, 8, 8))
+        p.setPen(QColor("#1c527f"))
+        p.setFont(ui_font(8, QFont.DemiBold))
+        p.drawText(r.adjusted(16, 0, -6, 0), Qt.AlignVCenter | Qt.AlignLeft, self._name)
+
+
+class AddButton(_GlossMixin, QWidget):
+    """Small glossy '+ Add' pill button."""
+    clicked = Signal()
+
+    def __init__(self, text="Add", parent=None):
+        super().__init__(parent)
+        self.text = text
+        self.setFixedHeight(26)
+        w = self.fontMetrics().horizontalAdvance(text)
+        self.setFixedWidth(w + 44)
+        self.setCursor(Qt.PointingHandCursor)
+        self._init_anim()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        rect = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        paint_aero_gloss(p, rect, radius=rect.height() / 2, hover=self._hover, press=self._press)
+        cx = rect.left() + 16
+        cy = rect.center().y()
+        p.setPen(QPen(QColor("#14507f"), 1.8))
+        p.drawLine(QPointF(cx - 4, cy), QPointF(cx + 4, cy))
+        p.drawLine(QPointF(cx, cy - 4), QPointF(cx, cy + 4))
+        p.setPen(QColor("#14507f"))
+        p.setFont(ui_font(9, QFont.DemiBold))
+        p.drawText(rect.adjusted(26, 0, -8, 0), Qt.AlignVCenter | Qt.AlignLeft, self.text)
+
+
+class _ExpanderArrow(QWidget):
+    clicked = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._expanded = False
+        self.setFixedSize(22, 22)
+        self.setCursor(Qt.PointingHandCursor)
+
+    def setExpanded(self, v):
+        self._expanded = v
+        self.update()
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.LeftButton:
+            self.clicked.emit()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        path = QPainterPath()
+        path.addRoundedRect(r, 4, 4)
+        g = QLinearGradient(r.topLeft(), r.bottomLeft())
+        g.setColorAt(0.0, QColor(255, 255, 255, 240))
+        g.setColorAt(1.0, QColor(224, 236, 248, 240))
+        p.fillPath(path, g)
+        p.setPen(QPen(QColor(160, 190, 218, 230), 1))
+        p.drawPath(path)
+        p.setPen(QPen(QColor("#2f6ba6"), 1.6))
+        cx, cy = r.center().x(), r.center().y()
+        if self._expanded:
+            p.drawLine(QPointF(cx - 4, cy + 2), QPointF(cx, cy - 2))
+            p.drawLine(QPointF(cx, cy - 2), QPointF(cx + 4, cy + 2))
+        else:
+            p.drawLine(QPointF(cx - 4, cy - 2), QPointF(cx, cy + 2))
+            p.drawLine(QPointF(cx, cy + 2), QPointF(cx + 4, cy - 2))
+
+
+class FlowRow(QWidget):
+    """A left-to-right row of chips that WRAPS to new lines when it runs out
+    of horizontal room, so long file lists never overflow the card."""
+    def __init__(self, hgap=6, vgap=6, parent=None):
+        super().__init__(parent)
+        self._items = []
+        self._hgap = hgap
+        self._vgap = vgap
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
+
+    def add(self, w):
+        w.setParent(self)
+        self._items.append(w)
+        w.show()
+        self.updateGeometry()
+
+    def _layout(self, width):
+        """Position children; return total height needed for `width`."""
+        x, y, row_h = 0, 0, 0
+        for w in self._items:
+            sz = w.sizeHint()
+            cw, ch = sz.width(), sz.height()
+            if x > 0 and x + cw > width:
+                x = 0
+                y += row_h + self._vgap
+                row_h = 0
+            w.setGeometry(x, y, cw, ch)
+            x += cw + self._hgap
+            row_h = max(row_h, ch)
+        return y + row_h
+
+    def resizeEvent(self, _):
+        self._layout(self.width())
+
+    def sizeHint(self):
+        from PySide6.QtCore import QSize
+        w = self.width() if self.width() > 0 else 400
+        h = self._layout(w)
+        return QSize(w, h)
+
+    def hasHeightForWidth(self):
+        return True
+
+    def heightForWidth(self, width):
+        return self._layout(width)
+
+
+# =========================================================
+# STACK CARD (expandable) - used in Screen 2
+# =========================================================
+CARD_HEADER_H = 46   # uniform header height so every collapsed card matches
+
+
+class StackCard(QFrame):
+    def __init__(self, item, parent=None):
+        super().__init__(parent)
+        self.item = item
+        self._expanded = False
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+
+        self.root = QVBoxLayout(self)
+        self.root.setContentsMargins(12, 0, 12, 0)
+        self.root.setSpacing(0)
+
+        # header lives in a fixed-height strip so every collapsed card is
+        # exactly the same height regardless of its content
+        header_strip = QWidget()
+        header_strip.setStyleSheet("background: transparent;")
+        header_strip.setFixedHeight(CARD_HEADER_H)
+        head = QHBoxLayout(header_strip)
+        head.setContentsMargins(0, 0, 0, 0)
+        head.setSpacing(10)
+        left = QVBoxLayout()
+        left.setSpacing(1)
+        left.addWidget(label(item.name, 11, QFont.DemiBold, TEXT_TITLE))
+        left.addWidget(label(item.created, 8, QFont.Normal, TEXT_DIM))
+        head.addLayout(left, 1)
+        head.addWidget(StatusPill(item.status), 0, Qt.AlignVCenter)
+        self.expander = _ExpanderArrow()
+        self.expander.clicked.connect(self.toggle)
+        head.addWidget(self.expander, 0, Qt.AlignVCenter)
+        self.root.addWidget(header_strip)
+
+        self.detail = QWidget()
+        self.detail.setStyleSheet("background: transparent;")
+        dl = QVBoxLayout(self.detail)
+        dl.setContentsMargins(2, 2, 2, 10)
+        dl.setSpacing(6)
+        model_row = QHBoxLayout()
+        model_row.setSpacing(8)
+        model_row.addWidget(label("MODEL", 8, QFont.Bold, TEXT_DIM), 0)
+        model_row.addWidget(_ModelTag(item.model), 0)
+        model_row.addStretch(1)
+        dl.addLayout(model_row)
+        dl.addWidget(label("FILES USED", 8, QFont.Bold, TEXT_DIM))
+        chips = FlowRow()
+        for f in item.files:
+            chips.add(FileChip(f))
+        dl.addWidget(chips)
+        self.detail.setVisible(False)
+        self.root.addWidget(self.detail)
+
+    def toggle(self):
+        self._expanded = not self._expanded
+        self.detail.setVisible(self._expanded)
+        self.expander.setExpanded(self._expanded)
+        self.updateGeometry()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        path = QPainterPath()
+        path.addRoundedRect(r, 5, 5)
+        g = QLinearGradient(r.topLeft(), r.bottomLeft())
+        g.setColorAt(0.0, QColor(255, 255, 255, 248))
+        g.setColorAt(1.0, QColor(234, 242, 250, 244))
+        p.fillPath(path, g)
+        gloss = QRectF(r.left() + 1.5, r.top() + 1.5, r.width() - 3, min(22, r.height() * 0.5))
+        gp = QPainterPath(); gp.addRoundedRect(gloss, 4, 4)
+        p.fillPath(gp, QColor(255, 255, 255, 80))
+        p.setPen(QPen(QColor(176, 202, 226, 230), 1))
+        p.drawPath(path)
+
+
+# =========================================================
+# PIPELINE STACK PAGE (Screen 2: Pipeline Stack Control)
+# =========================================================
+class StackListPage(QWidget):
+    def __init__(self, stacks, parent=None):
+        super().__init__(parent)
+        self.setStyleSheet("background: transparent;")
+        root = QVBoxLayout(self)
+        root.setContentsMargins(16, 14, 16, 16)
+        root.setSpacing(10)
+
+        top = QHBoxLayout()
+        top.addWidget(label("Stacks", 12, QFont.Bold, TEXT_TITLE), 1)
+        self.add_btn = AddButton("Add")
+        top.addWidget(self.add_btn, 0, Qt.AlignRight)
+        root.addLayout(top)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        scroll.setStyleSheet("""
+            QScrollArea { background: transparent; border: none; }
+            QScrollBar:vertical {
+                background: rgba(210,225,240,120); width: 12px; margin: 0; border-radius: 6px;
+            }
+            QScrollBar::handle:vertical {
+                background: qlineargradient(x1:0,y1:0,x2:1,y2:0,
+                    stop:0 #bcd8f0, stop:1 #8fbde6);
+                border-radius: 5px; min-height: 30px;
+            }
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
+            QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
+        """)
+        holder = QWidget()
+        holder.setStyleSheet("background: transparent;")
+        self.list_lay = QVBoxLayout(holder)
+        self.list_lay.setContentsMargins(2, 2, 2, 2)
+        self.list_lay.setSpacing(8)
+        for s in stacks:
+            self.list_lay.addWidget(StackCard(s))
+        self.list_lay.addStretch(1)
+        scroll.setWidget(holder)
+        root.addWidget(scroll, 1)
+
+
+# =========================================================
 # MAIN WINDOW - draws ONE continuous glass frame
 # =========================================================
 GLOW = 6
@@ -653,7 +1508,7 @@ class PipelineAero(QWidget):
         # soft outer glow halo
         for i in range(GLOW):
             a = int(34 * (1 - i / GLOW))
-            gr = full.adjusted(i + 0.5, i + 0.5, -(i + 0.5), - (i + 0.5))
+            gr = full.adjusted(i + 0.5, i + 0.5, -(i + 0.5), -(i + 0.5))
             gp = QPainterPath()
             gp.addRoundedRect(gr, RADIUS + 1, RADIUS + 1)
             p.setPen(QPen(QColor(70, 100, 134, a), 1))
@@ -800,8 +1655,13 @@ class PipelineAero(QWidget):
         outer.addWidget(header)
 
         self.stack = QStackedWidget()
-        for _ in PAGES:
-            self.stack.addWidget(self._blank_page())
+        for spec in PAGES:
+            if spec.key == "ui_dash":
+                self.stack.addWidget(self._wrap_page(DashboardPage()))
+            elif spec.key == "pipeline":
+                self.stack.addWidget(self._wrap_page(StackListPage(SAMPLE_STACKS)))
+            else:
+                self.stack.addWidget(self._blank_page())
         outer.addWidget(self.stack, 1)
 
         self.fade = QGraphicsOpacityEffect()
@@ -810,6 +1670,19 @@ class PipelineAero(QWidget):
         self.fade_anim.setDuration(220)
         self.fade_anim.setEasingCurve(QEasingCurve.OutCubic)
         return main
+
+    def _wrap_page(self, content):
+        """Put page content inside the white Aero panel (the content area)."""
+        page = QWidget()
+        page.setStyleSheet("background: transparent;")
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(0, 0, 0, 0)
+        panel = AeroPanel(radius=5, white=True)
+        pl = QVBoxLayout(panel)
+        pl.setContentsMargins(0, 0, 0, 0)
+        pl.addWidget(content)
+        lay.addWidget(panel, 1)
+        return page
 
     def _blank_page(self):
         page = QWidget()
@@ -849,12 +1722,14 @@ class PipelineAero(QWidget):
     def mouseReleaseEvent(self, _):
         self.drag_pos = None
 
+
 def main():
     app = QApplication(sys.argv)
     app.setApplicationName("Pipeline API Studio")
     w = PipelineAero()
     w.show()
     sys.exit(app.exec())
+
 
 if __name__ == "__main__":
     main()
