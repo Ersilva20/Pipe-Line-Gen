@@ -91,13 +91,19 @@ def show_message(code, name):
     print(f"{color} {status} - {WHITE}The {name} route returned {color}{code}{RESET} meaning: {color}{message}.")
 
 def start():
-    # request_DAO_model
-    (code, param) = posts_testes("request_DAO_model", "get", return_body=True)
-    show_message(code, "request_DAO_model")
+    # Request all the models
+    (code, param) = posts_testes("get_models", "get", return_body=True)
+    show_message(code, "get_models")
+
+    # Check model information
+    (code, param) = posts_testes("get_model_detail", "post", return_body=True, body={"mdl_id": 1})
+    show_message(code, "get_model_detail")
 
     # create_model
-    param["mdl"]["mdl_name"]["value"] = "Attempt"
-    show_message(posts_testes("create_model", "post", param), "create_model")
+    param["mdl"]["engine"]["user_name"]["value"] = "user_modify"
+    param["mdl"]["infos"]["model_name"]["value"] = "MY MODEL"
+    new_col = param["co"]
+    show_message(posts_testes("create_model", "post", body=param), "create_model")
 
     # get_models
     show_message(posts_testes("get_models"), "get_models")

@@ -50,7 +50,7 @@ __set_work = {
 # Required structures for routes jsons
 _structures = {
     "get_model_detail":{
-        "model_name":str
+        "mdl_id":int
     },
     "create_model":{
         "model_structure":__model_structure

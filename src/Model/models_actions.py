@@ -11,7 +11,8 @@ def get_all_models() -> dict:
     return [mdl[0].elements for mdl in models.values()]
 
 # Get models json
-get_model_infos = lambda model_name: models.get(model_name)
+def get_model_infos(mdl_id):
+    return get_all_models()[mdl_id]
     
 # Create model
 def create_model(model_to_crete:dict):
